@@ -1,0 +1,100 @@
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+// MARK: - Point d'Entrée Natif « Viple ChatMe » (`VipleChatMeApp.swift` • Swift 6 / iOS 18)
+
+#if canImport(UIKit)
+public final class VipleChatMeAppDelegate: NSObject, UIApplicationDelegate {
+    public func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        ChatMeBackgroundScheduler.registerBackgroundRefresh()
+        ChatMeBackgroundScheduler.scheduleNextRefresh()
+        return true
+    }
+
+    public func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        ChatMeNotificationManager.shared.didReceiveAPNsDeviceToken(deviceToken)
+    }
+}
+#endif
+
+@main
+public struct VipleChatMeApp: App {
+    #if canImport(UIKit)
+    @UIApplicationDelegateAdaptor(VipleChatMeAppDelegate.self) private var appDelegate
+    #endif
+
+    @StateObject private var vm = ChatMeViewModel.shared
+    @StateObject private var audio = ChatMeAudioEngine.shared
+    @StateObject private var notifManager = ChatMeNotificationManager.shared
+
+    @Environment(\.scenePhase) private var scenePhase
+
+    public init() {}
+
+    public var body: some Scene {
+        WindowGroup {
+            ZStack(alignment: .top) {
+                Group {
+                    if vm.isBootstrappingLaunch {
+                        ChatMeLaunchView()
+                    } else if vm.isAuthenticated {
+                        ChatMeMainTabView()
+                    } else {
+                        ChatMeAuthView()
+                    }
+                }
+                .environmentObject(vm)
+                .environmentObject(audio)
+                .environmentObject(notifManager)
+
+                if let toast = vm.toastBannerMessage {
+                    Text(toast)
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background(
+                            Capsule()
+                                .fill(Color(chatMeHex: "#0E1D3B").opacity(0.95))
+                                .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
+                        )
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .zIndex(99)
+                }
+            }
+            .fullScreenCover(item: $vm.activeCall) { call in
+                ActiveCallFullScreenView(call: call)
+                    .environmentObject(vm)
+            }
+            .task {
+                await vm.bootstrapInitialSession()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active, vm.isAuthenticated {
+                    ChatMeAPIClient.shared.connectWebSocket()
+                    Task { await vm.refreshBootstrapSilently() }
+                } else if newPhase == .background {
+                    #if canImport(UIKit)
+                    ChatMeBackgroundScheduler.scheduleNextRefresh()
+                    #endif
+                }
+            }
+            .onChange(of: notifManager.pendingConversationDeepLinkId) { _, convId in
+                if let convId, vm.isAuthenticated {
+                    vm.selectedTab = .chats
+                    vm.activeOpenConversationId = convId
+                    notifManager.pendingConversationDeepLinkId = nil
+                }
+            }
+        }
+    }
+}

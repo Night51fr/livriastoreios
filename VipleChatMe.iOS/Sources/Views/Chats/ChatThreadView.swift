@@ -1,0 +1,1195 @@
+import SwiftUI
+import PhotosUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+// MARK: - Fil de Discussion Temps Réel « Messenger × WhatsApp » (`ChatThreadView.swift` • Swift 6)
+
+public struct ChatThreadView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @EnvironmentObject private var audio: ChatMeAudioEngine
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
+
+    public let conversationId: Int
+
+    @State private var draftText: String = ""
+    @State private var replyTarget: ChatMeMessage? = nil
+    @State private var editingTarget: ChatMeMessage? = nil
+    @State private var forwardingTarget: ChatMeMessage? = nil
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    @State private var fullScreenImageURL: URL? = nil
+
+    @State private var showingInfoSheet: Bool = false
+    @State private var showingPollComposer: Bool = false
+    @State private var showingStickerTray: Bool = false
+    @State private var showingShareContactPicker: Bool = false
+    @State private var inChatSearchQuery: String = ""
+    @State private var showingInChatSearch: Bool = false
+
+    private let quickReactions = ["❤️", "😂", "😮", "😢", "😡", "👍"]
+    private let quickStickers = ["🔥", "🚀", "🎉", "💎", "⚡", "🥳", "🤝", "💯", "🫶", "🌟", "🙌", "😎"]
+
+    public init(conversationId: Int) {
+        self.conversationId = conversationId
+    }
+
+    private var conversation: ChatMeConversation? {
+        vm.conversations.first(where: { $0.id == conversationId })
+    }
+
+    private var activeTheme: ChatMeThemePreset {
+        ChatMeThemePreset.resolve(conversation?.themeId ?? "viple_cobalt")
+    }
+
+    private var messages: [ChatMeMessage] {
+        let all = vm.messagesByConversation[conversationId] ?? []
+        let q = inChatSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard showingInChatSearch, !q.isEmpty else { return all }
+        return all.filter { $0.body.lowercased().contains(q) }
+    }
+
+    public var body: some View {
+        ZStack {
+            backgroundLayer
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                if showingInChatSearch {
+                    inChatSearchBar
+                }
+
+                if let pinned = conversation?.pinnedMessage {
+                    pinnedMessageBanner(pinned)
+                }
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(messages) { msg in
+                                MessageBubbleRow(
+                                    message: msg,
+                                    isMine: msg.senderId == vm.me.id,
+                                    isGroup: conversation?.isGroup ?? false,
+                                    theme: activeTheme,
+                                    quickReactions: quickReactions,
+                                    onReply: { replyTarget = msg },
+                                    onReact: { emoji in
+                                        Task { await vm.toggleReaction(messageId: msg.id, emoji: emoji, in: conversationId) }
+                                    },
+                                    onVotePoll: { optId in
+                                        Task { await vm.votePoll(messageId: msg.id, optionId: optId, in: conversationId) }
+                                    },
+                                    onEdit: {
+                                        editingTarget = msg
+                                        draftText = msg.body
+                                    },
+                                    onDelete: {
+                                        Task { await vm.deleteMessageForEveryone(messageId: msg.id, in: conversationId) }
+                                    },
+                                    onStar: {
+                                        Task { await vm.toggleStarMessage(messageId: msg.id, in: conversationId) }
+                                    },
+                                    onPin: {
+                                        Task {
+                                            await vm.updateConversationSettings(
+                                                conversationId: conversationId,
+                                                pinnedMessageId: msg.id
+                                            )
+                                        }
+                                    },
+                                    onForward: {
+                                        forwardingTarget = msg
+                                    },
+                                    onTapImage: { url in
+                                        fullScreenImageURL = url
+                                    },
+                                    onTapLocation: { lat, lon in
+                                        if let mapURL = URL(string: "http://maps.apple.com/?ll=\(lat),\(lon)&q=Position") {
+                                            openURL(mapURL)
+                                        }
+                                    }
+                                )
+                                .id(msg.id)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 14)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: messages.last?.id) { _, lastId in
+                        if let lastId {
+                            withAnimation(.easeOut(duration: 0.24)) {
+                                proxy.scrollTo(lastId, anchor: .bottom)
+                            }
+                        }
+                    }
+                    .onAppear {
+                        if let lastId = messages.last?.id {
+                            proxy.scrollTo(lastId, anchor: .bottom)
+                        }
+                    }
+                }
+
+                if showingStickerTray {
+                    stickerQuickTray
+                }
+
+                composerContainer
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                headerTitleButton
+            }
+
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let peer = conversation?.peer {
+                    Button {
+                        Task { await vm.startCall(with: peer, isVideo: false) }
+                    } label: {
+                        Image(systemName: "phone.fill")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(activeTheme.primaryColor)
+                    }
+
+                    Button {
+                        Task { await vm.startCall(with: peer, isVideo: true) }
+                    } label: {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(activeTheme.primaryColor)
+                    }
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showingInChatSearch.toggle()
+                        if !showingInChatSearch { inChatSearchQuery = "" }
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+            }
+        }
+        .task(id: conversationId) {
+            vm.activeOpenConversationId = conversationId
+            await vm.loadMessages(for: conversationId)
+        }
+        .onDisappear {
+            if vm.activeOpenConversationId == conversationId {
+                vm.activeOpenConversationId = nil
+            }
+            vm.notifyTyping(in: conversationId, active: false)
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self) {
+                    await vm.sendPhotoOrVideo(
+                        data: data,
+                        fileName: "photo_\(Int(Date().timeIntervalSince1970)).jpg",
+                        mimeType: "image/jpeg",
+                        caption: draftText.trimmingCharacters(in: .whitespacesAndNewlines),
+                        in: conversationId,
+                        replyToId: replyTarget?.id
+                    )
+                    draftText = ""
+                    replyTarget = nil
+                }
+                selectedPhotoItem = nil
+            }
+        }
+        .sheet(isPresented: $showingInfoSheet) {
+            if let conv = conversation {
+                ConversationInfoSheet(conversation: conv)
+                    .environmentObject(vm)
+            }
+        }
+        .sheet(isPresented: $showingPollComposer) {
+            PollComposerSheet(conversationId: conversationId)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingShareContactPicker) {
+            ShareContactPickerSheet(conversationId: conversationId)
+                .environmentObject(vm)
+        }
+        .sheet(item: $forwardingTarget) { msgToForward in
+            ForwardMessageTargetSheet(message: msgToForward)
+                .environmentObject(vm)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { fullScreenImageURL != nil },
+            set: { if !$0 { fullScreenImageURL = nil } }
+        )) {
+            if let imgURL = fullScreenImageURL {
+                FullScreenPhotoViewer(url: imgURL) {
+                    fullScreenImageURL = nil
+                }
+            }
+        }
+    }
+
+    // MARK: - Fond Thématisé
+
+    private var backgroundLayer: some View {
+        ZStack {
+            ChatMePalette.screenBackground(for: colorScheme)
+            if colorScheme == .dark {
+                activeTheme.tintBackgroundColor.opacity(0.42)
+            } else {
+                activeTheme.primaryColor.opacity(0.04)
+            }
+        }
+    }
+
+    // MARK: - En-tête Conversation Cliquable
+
+    private var headerTitleButton: some View {
+        Button {
+            showingInfoSheet = true
+        } label: {
+            HStack(spacing: 9) {
+                ChatMeAvatarView(
+                    name: conversation?.title ?? "Discussion",
+                    avatarUrl: conversation?.avatarUrl ?? "",
+                    colorHex: conversation?.avatarColor ?? "#1A66FF",
+                    size: 34,
+                    isOnline: conversation?.isOnline ?? false,
+                    isGroup: conversation?.isGroup ?? false
+                )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(conversation?.title ?? "Discussion")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                            .lineLimit(1)
+
+                        if conversation?.peer?.isVerified == true {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(ChatMePalette.electricBlue)
+                        }
+                    }
+
+                    Text(headerSubtitle)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(headerSubtitleIsActive ? ChatMePalette.aquaMint : ChatMePalette.secondaryText(for: colorScheme))
+                        .lineLimit(1)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var headerSubtitleIsActive: Bool {
+        if let conv = conversation {
+            return !conv.typingUsers.isEmpty || conv.isOnline
+        }
+        return false
+    }
+
+    private var headerSubtitle: String {
+        guard let conv = conversation else { return "" }
+        if let t = conv.typingUsers.first {
+            return t.kind == "voice" ? "Enregistre un vocal…" : "En train d'écrire…"
+        }
+        if conv.isGroup {
+            return "\(conv.members.count) participants · toucher pour infos"
+        }
+        if conv.isOnline {
+            return "En ligne"
+        }
+        if let seen = conv.peer?.lastSeenUtc, !seen.isEmpty {
+            return "Vu \(ChatMeDateFormatter.shortRelativeTime(from: seen))"
+        }
+        return "@\(conv.peer?.handle ?? "viple")"
+    }
+
+    // MARK: - Bandeau Recherche & Message Épinglé
+
+    private var inChatSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Rechercher dans cette discussion…", text: $inChatSearchQuery)
+                .font(.system(size: 14))
+            if !inChatSearchQuery.isEmpty {
+                Button {
+                    inChatSearchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(ChatMePalette.cardBackground(for: colorScheme))
+    }
+
+    private func pinnedMessageBanner(_ pinned: ChatMePinnedMessageSummary) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(activeTheme.primaryColor)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Message épinglé")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(activeTheme.primaryColor)
+                Text(pinned.body.isEmpty ? "Média épinglé" : pinned.body)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button {
+                Task {
+                    await vm.updateConversationSettings(conversationId: conversationId, clearPinned: true)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(ChatMePalette.cardBackground(for: colorScheme).opacity(0.95))
+    }
+
+    // MARK: - Tiroir Autocollants Rapides
+
+    private var stickerQuickTray: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(quickStickers, id: \.self) { st in
+                    Button {
+                        showingStickerTray = false
+                        Task { await vm.sendSticker(st, in: conversationId) }
+                    } label: {
+                        Text(st)
+                            .font(.system(size: 34))
+                            .padding(6)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+        .background(ChatMePalette.cardBackground(for: colorScheme))
+    }
+
+    // MARK: - Barre de Rédaction & Enregistreur Vocal Natif
+
+    private var composerContainer: some View {
+        VStack(spacing: 0) {
+            if let rep = replyTarget {
+                HStack(spacing: 10) {
+                    Rectangle()
+                        .fill(activeTheme.primaryColor)
+                        .frame(width: 3.5, height: 34)
+                        .clipShape(Capsule())
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Répondre à \(rep.senderName)")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(activeTheme.primaryColor)
+                        Text(rep.body.isEmpty ? "Média" : rep.body)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button { replyTarget = nil } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(ChatMePalette.cardBackground(for: colorScheme))
+            }
+
+            if let editMsg = editingTarget {
+                HStack(spacing: 10) {
+                    Image(systemName: "pencil.circle.fill")
+                        .foregroundStyle(.orange)
+                    Text("Modification du message : \(editMsg.body)")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        editingTarget = nil
+                        draftText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(ChatMePalette.cardBackground(for: colorScheme))
+            }
+
+            if audio.isRecording {
+                voiceRecordingActiveBar
+            } else {
+                standardInputBar
+            }
+        }
+        .background(ChatMePalette.cardBackground(for: colorScheme))
+    }
+
+    private var voiceRecordingActiveBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                audio.cancelRecording()
+                vm.notifyTyping(in: conversationId, kind: "voice", active: false)
+            } label: {
+                Image(systemName: "trash.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(ChatMePalette.dangerRed)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(ChatMePalette.dangerRed.opacity(0.14)))
+            }
+
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(ChatMePalette.dangerRed)
+                    .frame(width: 9, height: 9)
+                Text(ChatMeDateFormatter.durationLabel(seconds: audio.recordingElapsed))
+                    .font(.system(size: 14.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+            }
+
+            ChatMeWaveformBarsView(
+                samples: audio.liveWaveformSamples,
+                progress: 1.0,
+                activeColor: activeTheme.primaryColor,
+                inactiveColor: activeTheme.primaryColor.opacity(0.35)
+            )
+            .frame(maxWidth: .infinity, maxHeight: 28)
+
+            Button {
+                vm.notifyTyping(in: conversationId, kind: "voice", active: false)
+                if let result = audio.finishRecording() {
+                    let replyId = replyTarget?.id
+                    replyTarget = nil
+                    Task {
+                        await vm.sendVoiceMessage(
+                            data: result.data,
+                            duration: result.duration,
+                            waveform: result.waveform,
+                            in: conversationId,
+                            replyToId: replyId
+                        )
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 17, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(activeTheme.bubbleGradient))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    private var standardInputBar: some View {
+        HStack(alignment: .bottom, spacing: 9) {
+            Menu {
+                Button {
+                    showingPollComposer = true
+                } label: {
+                    Label("Créer un sondage", systemImage: "chart.bar.doc.horizontal.fill")
+                }
+
+                Button {
+                    Task {
+                        await vm.sendLocation(
+                            latitude: 48.8566,
+                            longitude: 2.3522,
+                            label: "Position actuelle partagée",
+                            in: conversationId
+                        )
+                    }
+                } label: {
+                    Label("Partager ma position", systemImage: "location.fill")
+                }
+
+                Button {
+                    showingShareContactPicker = true
+                } label: {
+                    Label("Partager une fiche contact", systemImage: "person.crop.rectangle.fill")
+                }
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 27))
+                    .foregroundStyle(activeTheme.primaryColor)
+            }
+
+            PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(activeTheme.primaryColor)
+                    .padding(.bottom, 5)
+            }
+
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField("Message…", text: $draftText, axis: .vertical)
+                    .lineLimit(1...5)
+                    .font(.system(size: 15.5))
+                    .padding(.vertical, 8)
+                    .padding(.leading, 12)
+                    .onChange(of: draftText) { _, newValue in
+                        let hasText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        vm.notifyTyping(in: conversationId, kind: "typing", active: hasText)
+                    }
+
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        showingStickerTray.toggle()
+                    }
+                } label: {
+                    Image(systemName: showingStickerTray ? "face.smiling.inverse" : "face.smiling")
+                        .font(.system(size: 20))
+                        .foregroundStyle(activeTheme.primaryColor)
+                        .padding(.trailing, 9)
+                        .padding(.bottom, 7)
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(ChatMePalette.subtleFill(for: colorScheme))
+            )
+
+            if !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    submitTextOrEdit()
+                } label: {
+                    Image(systemName: editingTarget != nil ? "checkmark" : "paperplane.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(activeTheme.bubbleGradient))
+                }
+            } else {
+                Button {
+                    Task {
+                        let started = await audio.startRecording()
+                        if started {
+                            vm.notifyTyping(in: conversationId, kind: "voice", active: true)
+                        } else {
+                            vm.showToast("Autorisez le microphone dans Réglages iOS.")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(activeTheme.bubbleGradient))
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+    }
+
+    private func submitTextOrEdit() {
+        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draftText = ""
+
+        if let editMsg = editingTarget {
+            editingTarget = nil
+            Task { await vm.editMessage(messageId: editMsg.id, newBody: text, in: conversationId) }
+        } else {
+            let replyId = replyTarget?.id
+            replyTarget = nil
+            Task { await vm.sendText(text, in: conversationId, replyToId: replyId) }
+        }
+    }
+}
+
+// MARK: - Bulle de Message Riche (Swipe-to-Reply, Réactions, Vocaux, Sondages, Médias)
+
+private struct MessageBubbleRow: View {
+    @EnvironmentObject private var audio: ChatMeAudioEngine
+    @Environment(\.colorScheme) private var colorScheme
+
+    let message: ChatMeMessage
+    let isMine: Bool
+    let isGroup: Bool
+    let theme: ChatMeThemePreset
+    let quickReactions: [String]
+    let onReply: () -> Void
+    let onReact: (String) -> Void
+    let onVotePoll: (String) -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+    let onStar: () -> Void
+    let onPin: () -> Void
+    let onForward: () -> Void
+    let onTapImage: (URL) -> Void
+    let onTapLocation: (Double, Double) -> Void
+
+    @State private var swipeOffset: CGFloat = 0
+
+    var body: some View {
+        if message.kind == "system" || message.kind == "call" {
+            centeredPill
+        } else {
+            HStack(alignment: .bottom, spacing: 8) {
+                if isMine { Spacer(minLength: 42) }
+
+                if !isMine && isGroup {
+                    ChatMeAvatarView(
+                        name: message.senderName,
+                        avatarUrl: message.senderAvatarUrl,
+                        colorHex: message.senderAvatarColor,
+                        size: 28
+                    )
+                }
+
+                VStack(alignment: isMine ? .trailing : .leading, spacing: 4) {
+                    if !isMine && isGroup {
+                        Text(message.senderName)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(theme.primaryColor)
+                            .padding(.leading, 6)
+                    }
+
+                    bubbleBody
+                        .contextMenu {
+                            Section("Réagir") {
+                                ForEach(quickReactions, id: \.self) { em in
+                                    Button(em) { onReact(em) }
+                                }
+                            }
+                            Section("Actions") {
+                                Button { onReply() } label: { Label("Répondre", systemImage: "arrowshape.turn.up.left.fill") }
+                                if !message.body.isEmpty && !message.deletedForEveryone {
+                                    Button {
+                                        #if canImport(UIKit)
+                                        UIPasteboard.general.string = message.body
+                                        #endif
+                                    } label: {
+                                        Label("Copier", systemImage: "doc.on.doc")
+                                    }
+                                }
+                                Button { onStar() } label: {
+                                    Label(message.isStarred ? "Retirer des importants" : "Marquer important", systemImage: message.isStarred ? "star.slash.fill" : "star.fill")
+                                }
+                                Button { onPin() } label: { Label("Épingler dans la discussion", systemImage: "pin.fill") }
+                                Button { onForward() } label: { Label("Transférer", systemImage: "arrowshape.turn.up.right.fill") }
+                                if isMine && message.kind == "text" && !message.deletedForEveryone {
+                                    Button { onEdit() } label: { Label("Modifier", systemImage: "pencil") }
+                                }
+                                if isMine && !message.deletedForEveryone {
+                                    Button(role: .destructive) { onDelete() } label: {
+                                        Label("Retirer pour tout le monde", systemImage: "trash.fill")
+                                    }
+                                }
+                            }
+                        }
+
+                    if !message.reactions.isEmpty {
+                        reactionsCapsules
+                    }
+
+                    metadataFooter
+                }
+                .offset(x: swipeOffset)
+                .gesture(
+                    DragGesture(minimumDistance: 18)
+                        .onChanged { val in
+                            if val.translation.width > 0 && val.translation.width < 68 {
+                                swipeOffset = val.translation.width
+                            }
+                        }
+                        .onEnded { val in
+                            if val.translation.width > 46 {
+                                ChatMeHaptics.light()
+                                onReply()
+                            }
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) {
+                                swipeOffset = 0
+                            }
+                        }
+                )
+
+                if !isMine { Spacer(minLength: 42) }
+            }
+        }
+    }
+
+    private var centeredPill: some View {
+        HStack {
+            Spacer()
+            Text(message.body)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+            Spacer()
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var bubbleBody: some View {
+        if message.kind == "sticker" && !message.deletedForEveryone {
+            Text(message.body)
+                .font(.system(size: 56))
+                .padding(4)
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                if !message.forwardedFromName.isEmpty && !message.deletedForEveryone {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrowshape.turn.up.right.fill")
+                            .font(.system(size: 10))
+                        Text("Transféré de \(message.forwardedFromName)")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(isMine ? .white.opacity(0.82) : .secondary)
+                }
+
+                if let reply = message.replyTo, !message.deletedForEveryone {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(reply.senderName)
+                            .font(.system(size: 11.5, weight: .bold))
+                        Text(reply.snippet)
+                            .font(.system(size: 12))
+                            .lineLimit(2)
+                            .opacity(0.88)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isMine ? Color.black.opacity(0.18) : Color.primary.opacity(0.06))
+                    )
+                }
+
+                switch message.kind {
+                case "deleted":
+                    HStack(spacing: 6) {
+                        Image(systemName: "nosign")
+                            .font(.system(size: 13))
+                        Text("Ce message a été retiré")
+                            .italic()
+                            .font(.system(size: 14))
+                    }
+                    .opacity(0.75)
+
+                case "image", "gif":
+                    if let url = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) {
+                        Button {
+                            onTapImage(url)
+                        } label: {
+                            AsyncImage(url: url) { phase in
+                                switch phase {
+                                case .success(let img):
+                                    img
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(maxWidth: 240, maxHeight: 260)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                default:
+                                    RoundedRectangle(cornerRadius: 14)
+                                        .fill(Color.black.opacity(0.15))
+                                        .frame(width: 210, height: 150)
+                                        .overlay(ProgressView().tint(.white))
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !message.body.isEmpty {
+                        Text(message.body)
+                            .font(.system(size: 15))
+                    }
+
+                case "voice":
+                    voiceNoteContent
+
+                case "poll":
+                    if let poll = message.poll {
+                        pollContent(poll)
+                    }
+
+                case "location":
+                    Button {
+                        if let lat = message.latitude, let lon = message.longitude {
+                            onTapLocation(lat, lon)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "map.fill")
+                                .font(.system(size: 22))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(message.locationLabel.isEmpty ? "Position partagée" : message.locationLabel)
+                                    .font(.system(size: 14.5, weight: .bold))
+                                Text("Ouvrir dans Plans →")
+                                    .font(.system(size: 12))
+                                    .opacity(0.85)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                case "contact":
+                    if let c = message.sharedContact {
+                        HStack(spacing: 10) {
+                            ChatMeAvatarView(name: c.displayName, avatarUrl: c.avatarUrl, size: 38)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(c.displayName)
+                                    .font(.system(size: 14.5, weight: .bold))
+                                Text("@\(c.handle) · \(c.vipleMail)")
+                                    .font(.system(size: 12))
+                                    .opacity(0.85)
+                            }
+                        }
+                    }
+
+                default:
+                    Text(message.body)
+                        .font(.system(size: 15.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .foregroundStyle(isMine ? Color.white : ChatMePalette.primaryText(for: colorScheme))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .fill(isMine ? AnyShapeStyle(theme.bubbleGradient) : AnyShapeStyle(ChatMePalette.incomingBubble(for: colorScheme)))
+            )
+        }
+    }
+
+    private var voiceNoteContent: some View {
+        let isThisPlaying = audio.playingMessageId == message.id && audio.isPlayingAudio
+        let prog = audio.playingMessageId == message.id ? audio.playbackProgress : 0.0
+
+        return HStack(spacing: 10) {
+            Button {
+                Task { await audio.togglePlayback(for: message) }
+            } label: {
+                Image(systemName: isThisPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(isMine ? theme.primaryColor : .white)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(isMine ? Color.white : theme.primaryColor))
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 4) {
+                ChatMeWaveformBarsView(
+                    samples: message.waveform,
+                    progress: prog,
+                    activeColor: isMine ? .white : theme.primaryColor,
+                    inactiveColor: isMine ? .white.opacity(0.38) : theme.primaryColor.opacity(0.32)
+                )
+                Text(ChatMeDateFormatter.durationLabel(seconds: message.durationSeconds))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .opacity(0.82)
+            }
+
+            Button {
+                audio.cyclePlaybackRate()
+            } label: {
+                Text(String(format: "%.1gx", audio.playbackRate))
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.black.opacity(0.2)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func pollContent(_ poll: ChatMePollData) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.bar.fill")
+                Text(poll.question)
+                    .font(.system(size: 15, weight: .bold))
+            }
+
+            ForEach(poll.options) { opt in
+                let pct = poll.totalVotes > 0 ? Double(opt.votes) / Double(poll.totalVotes) : 0
+                Button {
+                    onVotePoll(opt.id)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Image(systemName: opt.votedByMe ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 14, weight: .bold))
+                            Text(opt.text)
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Spacer()
+                            Text("\(opt.votes)")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.22))
+                                Capsule()
+                                    .fill(isMine ? Color.white : theme.primaryColor)
+                                    .frame(width: max(4, geo.size.width * pct))
+                            }
+                        }
+                        .frame(height: 5)
+                    }
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text("\(poll.totalVotes) vote(s)")
+                .font(.system(size: 11))
+                .opacity(0.8)
+        }
+        .frame(minWidth: 210)
+    }
+
+    private var reactionsCapsules: some View {
+        HStack(spacing: 4) {
+            ForEach(message.reactions, id: \.emoji) { rx in
+                Button {
+                    onReact(rx.emoji)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(rx.emoji)
+                            .font(.system(size: 12.5))
+                        if rx.count > 1 {
+                            Text("\(rx.count)")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(rx.reactedByMe ? theme.primaryColor.opacity(0.22) : ChatMePalette.cardBackground(for: colorScheme))
+                            .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 1))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var metadataFooter: some View {
+        HStack(spacing: 4) {
+            if message.isStarred {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(ChatMePalette.starAmber)
+            }
+            if !message.editedAtUtc.isEmpty && !message.deletedForEveryone {
+                Text("Modifié ·")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+            Text(ChatMeDateFormatter.messageClockTime(from: message.createdAtUtc))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+
+            if isMine {
+                HStack(spacing: -3) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                    if message.receiptState == "delivered" || message.receiptState == "read" {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                    }
+                }
+                .foregroundStyle(message.receiptState == "read" ? ChatMePalette.aquaMint : .secondary)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - Modales Auxiliaires du Fil (Sondage, Partage Contact, Transfert, Visionneuse Photo)
+
+private struct PollComposerSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    let conversationId: Int
+    @State private var question: String = ""
+    @State private var options: [String] = ["", ""]
+    @State private var allowMultiple: Bool = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Question") {
+                    TextField("Posez votre question…", text: $question)
+                }
+                Section("Options") {
+                    ForEach(options.indices, id: \.self) { idx in
+                        TextField("Choix \(idx + 1)", text: $options[idx])
+                    }
+                    if options.count < 6 {
+                        Button {
+                            options.append("")
+                        } label: {
+                            Label("Ajouter un choix", systemImage: "plus.circle.fill")
+                        }
+                    }
+                }
+                Section {
+                    Toggle("Autoriser plusieurs réponses", isOn: $allowMultiple)
+                }
+            }
+            .navigationTitle("Nouveau sondage")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Envoyer") {
+                        let validOpts = options.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                        Task {
+                            await vm.sendPoll(
+                                question: question,
+                                options: validOpts,
+                                allowMultiple: allowMultiple,
+                                in: conversationId
+                            )
+                            dismiss()
+                        }
+                    }
+                    .fontWeight(.bold)
+                    .disabled(question.trimmingCharacters(in: .whitespaces).isEmpty || options.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count < 2)
+                }
+            }
+        }
+    }
+}
+
+private struct ShareContactPickerSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+    let conversationId: Int
+
+    var body: some View {
+        NavigationStack {
+            List(vm.contacts) { c in
+                Button {
+                    Task {
+                        await vm.sendSharedContact(c, in: conversationId)
+                        dismiss()
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        ChatMeAvatarView(name: c.displayName, avatarUrl: c.avatarUrl, colorHex: c.avatarColor, size: 40)
+                        VStack(alignment: .leading) {
+                            Text(c.displayName).font(.headline)
+                            Text("@\(c.handle)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Partager un contact")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fermer") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct ForwardMessageTargetSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+    let message: ChatMeMessage
+
+    var body: some View {
+        NavigationStack {
+            List(vm.conversations) { conv in
+                Button {
+                    Task {
+                        await vm.forwardMessage(message, to: conv.id)
+                        dismiss()
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        ChatMeAvatarView(name: conv.title, avatarUrl: conv.avatarUrl, colorHex: conv.avatarColor, size: 42, isGroup: conv.isGroup)
+                        Text(conv.title).font(.headline)
+                        Spacer()
+                        Image(systemName: "paperplane.fill")
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+                }
+            }
+            .navigationTitle("Transférer vers…")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct FullScreenPhotoViewer: View {
+    let url: URL
+    let onClose: () -> Void
+    @State private var scale: CGFloat = 1.0
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+
+            AsyncImage(url: url) { phase in
+                if case .success(let image) = phase {
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .scaleEffect(scale)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { val in scale = max(1.0, min(4.0, val)) }
+                                .onEnded { _ in
+                                    withAnimation(.spring()) { scale = 1.0 }
+                                }
+                        )
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+
+            Button {
+                onClose()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .padding(20)
+            }
+        }
+    }
+}

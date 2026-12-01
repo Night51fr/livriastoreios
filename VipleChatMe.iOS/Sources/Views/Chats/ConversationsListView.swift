@@ -1,0 +1,768 @@
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+// MARK: - Onglet 1 : Liste des Discussions, Notes Messenger & Stories (`ConversationsListView.swift` • Swift 6)
+
+public struct ConversationsListView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.colorScheme) private var colorScheme
+
+    @State private var navigationPath: [Int] = []
+    @State private var searchText: String = ""
+    @State private var showingNewDirectSheet: Bool = false
+    @State private var showingNewGroupSheet: Bool = false
+    @State private var showingNoteComposer: Bool = false
+    @State private var selectedStoryGroup: ChatMeStoryGroup? = nil
+
+    public init() {}
+
+    private var filteredConversations: [ChatMeConversation] {
+        let base: [ChatMeConversation]
+        switch vm.activeChatFilter {
+        case .all:
+            base = vm.conversations.filter { !$0.isArchived }
+        case .unread:
+            base = vm.conversations.filter { !$0.isArchived && $0.unreadCount > 0 }
+        case .groups:
+            base = vm.conversations.filter { !$0.isArchived && $0.isGroup }
+        case .favorites:
+            let favIds = Set(vm.contacts.filter { $0.isFavorite }.map(\.id))
+            base = vm.conversations.filter { conv in
+                guard !conv.isArchived else { return false }
+                if conv.isPinned { return true }
+                if let p = conv.peer { return favIds.contains(p.id) }
+                return false
+            }
+        case .archived:
+            base = vm.conversations.filter { $0.isArchived }
+        }
+
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return base }
+        return base.filter {
+            $0.title.lowercased().contains(q) ||
+            $0.lastMessagePreview.lowercased().contains(q) ||
+            ($0.peer?.handle.lowercased().contains(q) ?? false)
+        }
+    }
+
+    public var body: some View {
+        NavigationStack(path: $navigationPath) {
+            ZStack {
+                ChatMePalette.screenBackground(for: colorScheme)
+                    .ignoresSafeArea()
+
+                List {
+                    Section {
+                        storiesAndNotesStrip
+                            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 8, trailing: 0))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+
+                        filterChipsRow
+                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+
+                    Section {
+                        if filteredConversations.isEmpty {
+                            emptyConversationsState
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        } else {
+                            ForEach(filteredConversations) { conv in
+                                Button {
+                                    navigationPath.append(conv.id)
+                                } label: {
+                                    conversationRow(conv)
+                                }
+                                .buttonStyle(.plain)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                    Button {
+                                        Task { await vm.setConversationPreference(conv, isPinned: !conv.isPinned) }
+                                    } label: {
+                                        Label(conv.isPinned ? "Désépingler" : "Épingler", systemImage: conv.isPinned ? "pin.slash.fill" : "pin.fill")
+                                    }
+                                    .tint(ChatMePalette.electricBlue)
+
+                                    Button {
+                                        Task { await vm.setConversationPreference(conv, unreadOverride: conv.unreadCount == 0) }
+                                    } label: {
+                                        Label("Non lu", systemImage: "envelope.badge.fill")
+                                    }
+                                    .tint(ChatMePalette.violetPulse)
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button {
+                                        Task { await vm.setConversationPreference(conv, isArchived: !conv.isArchived) }
+                                    } label: {
+                                        Label(conv.isArchived ? "Désarchiver" : "Archiver", systemImage: "archivebox.fill")
+                                    }
+                                    .tint(.indigo)
+
+                                    Button {
+                                        Task { await vm.setConversationPreference(conv, isMuted: !conv.isMuted) }
+                                    } label: {
+                                        Label(conv.isMuted ? "Réactiver" : "Sourdine", systemImage: conv.isMuted ? "bell.fill" : "bell.slash.fill")
+                                    }
+                                    .tint(.orange)
+                                }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .refreshable {
+                    await vm.refreshBootstrap()
+                }
+            }
+            .navigationTitle("Discussions")
+            .searchable(text: $searchText, prompt: "Rechercher une discussion ou @pseudo")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingNoteComposer = true
+                    } label: {
+                        ChatMeAvatarView(
+                            name: vm.me.displayName,
+                            avatarUrl: vm.me.avatarUrl,
+                            colorHex: vm.me.avatarColor,
+                            size: 32,
+                            isOnline: true
+                        )
+                    }
+                }
+
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showingNewGroupSheet = true
+                    } label: {
+                        Image(systemName: "person.3.fill")
+                            .font(.system(size: 15, weight: .bold))
+                    }
+
+                    Button {
+                        showingNewDirectSheet = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 16, weight: .bold))
+                    }
+                }
+            }
+            .navigationDestination(for: Int.self) { convId in
+                ChatThreadView(conversationId: convId)
+            }
+            .sheet(isPresented: $showingNewDirectSheet) {
+                NewDirectConversationSheet { openedConv in
+                    navigationPath.append(openedConv.id)
+                }
+                .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingNewGroupSheet) {
+                NewGroupConversationSheet { createdGroup in
+                    navigationPath.append(createdGroup.id)
+                }
+                .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingNoteComposer) {
+                BubbleNoteComposerSheet()
+                    .environmentObject(vm)
+            }
+            .fullScreenCover(item: $selectedStoryGroup) { group in
+                StoryPlayerFullScreenView(storyGroup: group)
+                    .environmentObject(vm)
+            }
+            .onChange(of: vm.activeOpenConversationId) { _, targetId in
+                if let targetId {
+                    if !navigationPath.contains(targetId) {
+                        navigationPath.append(targetId)
+                    }
+                    vm.activeOpenConversationId = nil
+                }
+            }
+        }
+    }
+
+    // MARK: - Bandeau Horizontal Notes Bulles & Stories Actives
+
+    private var storiesAndNotesStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 14) {
+                // Ma Note / Ma Story
+                Button {
+                    showingNoteComposer = true
+                } label: {
+                    VStack(spacing: 5) {
+                        ZStack(alignment: .top) {
+                            ChatMeAvatarView(
+                                name: vm.me.displayName,
+                                avatarUrl: vm.me.avatarUrl,
+                                colorHex: vm.me.avatarColor,
+                                size: 58,
+                                isOnline: true
+                            )
+                            .padding(.top, 14)
+
+                            Text(vm.me.noteText.isEmpty ? "+ Votre note" : vm.me.noteText)
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule()
+                                        .fill(ChatMePalette.cardBackground(for: colorScheme))
+                                        .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                                )
+                                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                        }
+                        Text("Vous")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                    }
+                    .frame(width: 78)
+                }
+                .buttonStyle(.plain)
+
+                // Stories actives
+                ForEach(vm.stories.filter { $0.author.id != vm.me.id }) { group in
+                    Button {
+                        selectedStoryGroup = group
+                    } label: {
+                        VStack(spacing: 5) {
+                            ZStack(alignment: .top) {
+                                ChatMeAvatarView(
+                                    name: group.author.displayName,
+                                    avatarUrl: group.author.avatarUrl,
+                                    colorHex: group.author.avatarColor,
+                                    size: 58,
+                                    isOnline: group.author.isOnline,
+                                    hasUnseenStory: group.hasUnseen
+                                )
+                                .padding(.top, 14)
+
+                                if !group.author.noteText.isEmpty {
+                                    Text(group.author.noteText)
+                                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            Capsule()
+                                                .fill(ChatMePalette.cardBackground(for: colorScheme))
+                                                .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                                        )
+                                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                }
+                            }
+                            Text(group.author.firstName.isEmpty ? group.author.displayName : group.author.firstName)
+                                .font(.system(size: 11.5, weight: group.hasUnseen ? .bold : .medium))
+                                .lineLimit(1)
+                                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                        }
+                        .frame(width: 78)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Contacts en ligne rapides (sans story)
+                let storyAuthorIds = Set(vm.stories.map(\.author.id))
+                ForEach(vm.contacts.filter { !storyAuthorIds.contains($0.id) }) { friend in
+                    Button {
+                        Task {
+                            if let conv = await vm.startDirectConversation(with: friend.id) {
+                                navigationPath.append(conv.id)
+                            }
+                        }
+                    } label: {
+                        VStack(spacing: 5) {
+                            ZStack(alignment: .top) {
+                                ChatMeAvatarView(
+                                    name: friend.displayName,
+                                    avatarUrl: friend.avatarUrl,
+                                    colorHex: friend.avatarColor,
+                                    size: 58,
+                                    isOnline: friend.isOnline
+                                )
+                                .padding(.top, 14)
+
+                                if !friend.noteText.isEmpty {
+                                    Text(friend.noteText)
+                                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            Capsule()
+                                                .fill(ChatMePalette.cardBackground(for: colorScheme))
+                                                .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                                        )
+                                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                }
+                            }
+                            Text(friend.firstName.isEmpty ? friend.displayName : friend.firstName)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                        }
+                        .frame(width: 78)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    // MARK: - Filtres WhatsApp / Messenger
+
+    private var filterChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(ChatMeViewModel.ChatFilter.allCases) { filter in
+                    let isSelected = vm.activeChatFilter == filter
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.activeChatFilter = filter
+                        }
+                    } label: {
+                        Text(filter.rawValue)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? AnyShapeStyle(ChatMePalette.brandGradient) : AnyShapeStyle(ChatMePalette.subtleFill(for: colorScheme)))
+                            )
+                            .foregroundStyle(isSelected ? .white : ChatMePalette.secondaryText(for: colorScheme))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Ligne de Conversation
+
+    private func conversationRow(_ conv: ChatMeConversation) -> some View {
+        let hasUnread = conv.unreadCount > 0
+        let typingFirst = conv.typingUsers.first
+
+        return HStack(spacing: 13) {
+            ChatMeAvatarView(
+                name: conv.title,
+                avatarUrl: conv.avatarUrl,
+                colorHex: conv.avatarColor,
+                size: 56,
+                isOnline: conv.isOnline,
+                isGroup: conv.isGroup
+            )
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Text(conv.title)
+                        .font(.system(size: 16.5, weight: hasUnread ? .bold : .semibold))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                        .lineLimit(1)
+
+                    if conv.peer?.isVerified == true {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+
+                    if conv.isMuted {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                    }
+
+                    Spacer()
+
+                    Text(ChatMeDateFormatter.shortRelativeTime(from: conv.lastMessageAtUtc))
+                        .font(.system(size: 12.5, weight: hasUnread ? .bold : .regular))
+                        .foregroundStyle(hasUnread ? ChatMePalette.electricBlue : ChatMePalette.secondaryText(for: colorScheme))
+                }
+
+                HStack(spacing: 6) {
+                    if let typing = typingFirst {
+                        Text(typing.kind == "voice" ? "🎙️ Enregistre un vocal…" : "✍️ En train d'écrire…")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(ChatMePalette.aquaMint)
+                            .lineLimit(1)
+                    } else {
+                        if conv.lastSenderId == vm.me.id {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(ChatMePalette.aquaMint)
+                        }
+                        Text(conv.lastMessagePreview.isEmpty ? "Démarrer la discussion" : conv.lastMessagePreview)
+                            .font(.system(size: 14, weight: hasUnread ? .semibold : .regular))
+                            .foregroundStyle(hasUnread ? ChatMePalette.primaryText(for: colorScheme) : ChatMePalette.secondaryText(for: colorScheme))
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    if conv.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                    }
+
+                    if conv.unreadCount > 0 {
+                        Text("\(conv.unreadCount)")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(ChatMePalette.electricBlue))
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var emptyConversationsState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "bubble.left.and.exclamationmark.bubble.right.fill")
+                .font(.system(size: 42))
+                .foregroundStyle(ChatMePalette.electricBlue.opacity(0.8))
+
+            Text("Aucune discussion dans ce filtre")
+                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+
+            Text("Recherchez un ami par @pseudo ou adresse @viplemail.fr pour lancer une conversation instantanée.")
+                .font(.system(size: 13.5))
+                .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                .multilineTextAlignment(.center)
+
+            Button {
+                showingNewDirectSheet = true
+            } label: {
+                Label("Nouvelle discussion", systemImage: "plus.bubble.fill")
+                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
+                    .background(Capsule().fill(ChatMePalette.brandGradient))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
+    }
+}
+
+// MARK: - Modale Nouvelle Discussion Directe
+
+public struct NewDirectConversationSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    public var onConversationReady: (ChatMeConversation) -> Void
+    @State private var query: String = ""
+
+    public init(onConversationReady: @escaping (ChatMeConversation) -> Void) {
+        self.onConversationReady = onConversationReady
+    }
+
+    public var body: some View {
+        NavigationStack {
+            List {
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Section("Annuaire Viple Live ID") {
+                        if vm.isSearchingDirectory {
+                            HStack {
+                                ProgressView()
+                                Text("Recherche sur Viple Live ID…")
+                                    .font(.system(size: 13.5))
+                            }
+                        } else if vm.directoryResults.isEmpty {
+                            Text("Aucun utilisateur trouvé pour « \(query) ».")
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(vm.directoryResults) { user in
+                                userButtonRow(user)
+                            }
+                        }
+                    }
+                }
+
+                Section("Vos contacts Viple ChatMe") {
+                    ForEach(vm.contacts) { friend in
+                        userButtonRow(friend)
+                    }
+                }
+            }
+            .navigationTitle("Nouveau message")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "@pseudo ou adresse @viplemail.fr")
+            .onChange(of: query) { _, newVal in
+                Task { await vm.searchDirectory(query: newVal) }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fermer") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func userButtonRow(_ user: ChatMeUser) -> some View {
+        Button {
+            Task {
+                if let conv = await vm.startDirectConversation(with: user.id) {
+                    dismiss()
+                    onConversationReady(conv)
+                }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                ChatMeAvatarView(
+                    name: user.displayName,
+                    avatarUrl: user.avatarUrl,
+                    colorHex: user.avatarColor,
+                    size: 44,
+                    isOnline: user.isOnline
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(user.displayName)
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text("@\(user.handle) · \(user.vipleMail)")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "paperplane.fill")
+                    .foregroundStyle(ChatMePalette.electricBlue)
+            }
+        }
+    }
+}
+
+// MARK: - Modale Création d'un Groupe (Messenger / WhatsApp)
+
+public struct NewGroupConversationSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    public var onGroupCreated: (ChatMeConversation) -> Void
+
+    @State private var title: String = ""
+    @State private var description: String = ""
+    @State private var selectedThemeId: String = "viple_cobalt"
+    @State private var selectedMemberIds: Set<Int> = []
+
+    public init(onGroupCreated: @escaping (ChatMeConversation) -> Void) {
+        self.onGroupCreated = onGroupCreated
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                Section("Identité du groupe") {
+                    TextField("Nom du groupe (ex : Famille, Projet Cenelis…)", text: $title)
+                    TextField("Description (optionnelle)", text: $description)
+                }
+
+                Section("Thème de couleur") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(vm.themes) { preset in
+                                Button {
+                                    selectedThemeId = preset.id
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Circle()
+                                            .fill(preset.bubbleGradient)
+                                            .frame(width: 40, height: 40)
+                                            .overlay(
+                                                Circle().stroke(Color.primary, lineWidth: selectedThemeId == preset.id ? 2.5 : 0)
+                                            )
+                                        Text(preset.name)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(.primary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    }
+                }
+
+                Section("Participants (\(selectedMemberIds.count) sélectionné(s))") {
+                    if vm.contacts.isEmpty {
+                        Text("Ajoutez d'abord un contact depuis l'onglet Contacts.")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(vm.contacts) { contact in
+                            Button {
+                                if selectedMemberIds.contains(contact.id) {
+                                    selectedMemberIds.remove(contact.id)
+                                } else {
+                                    selectedMemberIds.insert(contact.id)
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ChatMeAvatarView(
+                                        name: contact.displayName,
+                                        avatarUrl: contact.avatarUrl,
+                                        colorHex: contact.avatarColor,
+                                        size: 38,
+                                        isOnline: contact.isOnline
+                                    )
+                                    Text(contact.displayName)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: selectedMemberIds.contains(contact.id) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(ChatMePalette.electricBlue)
+                                        .font(.system(size: 20))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Nouveau groupe")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Créer") {
+                        Task {
+                            if let created = await vm.createGroupConversation(
+                                title: title,
+                                description: description,
+                                themeId: selectedThemeId,
+                                memberIds: Array(selectedMemberIds)
+                            ) {
+                                dismiss()
+                                onGroupCreated(created)
+                            }
+                        }
+                    }
+                    .fontWeight(.bold)
+                    .disabled(title.trimmingCharacters(in: .whitespaces).count < 2 || selectedMemberIds.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Modale Note Bulle Messenger (60 caractères)
+
+public struct BubbleNoteComposerSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var noteDraft: String = ""
+    @State private var emojiDraft: String = "⚡"
+
+    private let quickEmojis = ["⚡", "🔥", "🎧", "☕", "🚀", "🌙", "💼", "🎮"]
+
+    public init() {}
+
+    public var body: some View {
+        NavigationStack {
+            VStack(spacing: 22) {
+                ZStack(alignment: .top) {
+                    ChatMeAvatarView(
+                        name: vm.me.displayName,
+                        avatarUrl: vm.me.avatarUrl,
+                        colorHex: vm.me.avatarColor,
+                        size: 84,
+                        isOnline: true
+                    )
+                    .padding(.top, 26)
+
+                    Text(noteDraft.isEmpty ? "Partagez une pensée…" : "\(emojiDraft) \(noteDraft)")
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            Capsule()
+                                .fill(Color(UIColor.secondarySystemBackground))
+                                .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+                        )
+                }
+                .padding(.top, 16)
+
+                TextField("Votre note visible par vos contacts (60 car. max)", text: $noteDraft)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(UIColor.secondarySystemBackground)))
+                    .onChange(of: noteDraft) { _, val in
+                        if val.count > 60 { noteDraft = String(val.prefix(60)) }
+                    }
+
+                HStack(spacing: 12) {
+                    ForEach(quickEmojis, id: \.self) { em in
+                        Button {
+                            emojiDraft = em
+                        } label: {
+                            Text(em)
+                                .font(.system(size: 24))
+                                .padding(8)
+                                .background(
+                                    Circle().fill(emojiDraft == em ? ChatMePalette.electricBlue.opacity(0.22) : Color.clear)
+                                )
+                        }
+                    }
+                }
+
+                if !vm.me.noteText.isEmpty {
+                    Button(role: .destructive) {
+                        Task {
+                            _ = await vm.updateProfile(noteText: "")
+                            dismiss()
+                        }
+                    } label: {
+                        Text("Effacer ma note actuelle")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                }
+
+                Spacer()
+            }
+            .padding(20)
+            .navigationTitle("Votre Note")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                noteDraft = vm.me.noteText
+                emojiDraft = vm.me.moodEmoji.isEmpty ? "⚡" : vm.me.moodEmoji
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Publier") {
+                        let finalNote = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Task {
+                            _ = await vm.updateProfile(
+                                moodEmoji: emojiDraft,
+                                noteText: finalNote.isEmpty ? "" : "\(emojiDraft) \(finalNote)"
+                            )
+                            dismiss()
+                        }
+                    }
+                    .fontWeight(.bold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}

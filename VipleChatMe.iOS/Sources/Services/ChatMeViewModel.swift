@@ -1,0 +1,1120 @@
+import Foundation
+import SwiftUI
+import Combine
+
+// MARK: - Store Central Temps Réel « Viple ChatMe » (`ChatMeViewModel.swift` • Swift 6)
+
+@MainActor
+public final class ChatMeViewModel: ObservableObject {
+    public static let shared = ChatMeViewModel()
+
+    public enum MainTab: String, CaseIterable, Sendable {
+        case chats
+        case stories
+        case calls
+        case contacts
+        case settings
+    }
+
+    public enum ChatFilter: String, CaseIterable, Identifiable, Sendable {
+        case all = "Toutes"
+        case unread = "Non lues"
+        case groups = "Groupes"
+        case favorites = "Favoris"
+        case archived = "Archivées"
+
+        public var id: String { rawValue }
+    }
+
+    // États d'authentification & lancement
+    @Published public var isBootstrappingLaunch: Bool = true
+    @Published public var isAuthenticated: Bool = false
+    @Published public var isBusyAuth: Bool = false
+    @Published public var authErrorMessage: String? = nil
+    @Published public var toastBannerMessage: String? = nil
+
+    @Published public var detectedCrossAppAccount: ChatMeCrossAppAccount? = nil
+    @Published public var pendingAppleUserId: String? = nil
+    @Published public var pendingAppleEmail: String = ""
+    @Published public var pendingAppleFirstName: String = ""
+    @Published public var pendingAppleLastName: String = ""
+
+    // Navigation principale
+    @Published public var selectedTab: MainTab = .chats
+    @Published public var activeChatFilter: ChatFilter = .all
+    @Published public var activeOpenConversationId: Int? = nil
+
+    // Données principales
+    @Published public var me: ChatMeUser = ChatMeUser()
+    @Published public var conversations: [ChatMeConversation] = []
+    @Published public var messagesByConversation: [Int: [ChatMeMessage]] = [:]
+    @Published public var contacts: [ChatMeUser] = []
+    @Published public var incomingRequests: [ChatMeUser] = []
+    @Published public var outgoingRequests: [ChatMeUser] = []
+    @Published public var stories: [ChatMeStoryGroup] = []
+    @Published public var calls: [ChatMeCallRecord] = []
+    @Published public var starredMessages: [ChatMeMessage] = []
+    @Published public var starredMessageIds: Set<Int> = []
+    @Published public var connectedDevices: [ChatMeConnectedDevice] = []
+    @Published public var directoryResults: [ChatMeUser] = []
+    @Published public var isSearchingDirectory: Bool = false
+    @Published public var themes: [ChatMeThemePreset] = ChatMeThemePreset.defaults
+
+    // Appel Audio / Vidéo en cours
+    @Published public var activeCall: ChatMeCallRecord? = nil
+    @Published public var activeCallElapsedSeconds: Int = 0
+    private var callTimerTask: Task<Void, Never>? = nil
+
+    private let api = ChatMeAPIClient.shared
+    private let decoder = JSONDecoder()
+
+    public init() {
+        api.onRealtimeFrame = { [weak self] frame in
+            self?.handleRealtimeFrame(frame)
+        }
+    }
+
+    public var totalUnreadMessages: Int {
+        conversations.filter { !$0.isArchived }.reduce(0) { $0 + $1.unreadCount }
+    }
+
+    public var missedCallsCount: Int {
+        calls.filter { !$0.isOutgoing && $0.status == "missed" }.count
+    }
+
+    // MARK: - 1. Initialisation Session & SSO Viple Live ID
+
+    public func bootstrapInitialSession() async {
+        defer {
+            withAnimation(.easeOut(duration: 0.3)) {
+                self.isBootstrappingLaunch = false
+            }
+        }
+
+        if let token = api.bearerToken, !token.isEmpty {
+            do {
+                let boot: ChatMeBootstrapResponse = try await api.getJSON("/bootstrap")
+                if boot.ok, let meUser = boot.me {
+                    applyBootstrap(boot, meUser: meUser)
+                    self.isAuthenticated = true
+                    api.connectWebSocket()
+                    Task { await ChatMeNotificationManager.shared.requestPermissionsAndRegisterAPNs() }
+                    return
+                }
+            } catch {
+                api.bearerToken = nil
+            }
+        }
+
+        self.detectedCrossAppAccount = await api.discoverCrossAppAccount()
+    }
+
+    public func signInWithVipleCredentials(email: String, password: String) async {
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanEmail.isEmpty, !password.isEmpty else {
+            authErrorMessage = "Veuillez saisir votre adresse Viple Live ID et votre mot de passe."
+            return
+        }
+        isBusyAuth = true
+        authErrorMessage = nil
+        defer { isBusyAuth = false }
+
+        do {
+            let res: ChatMeAuthResponse = try await api.postJSON("/auth/login", body: [
+                "email": cleanEmail,
+                "password": password
+            ])
+            try await finalizeAuthResponse(res)
+        } catch {
+            authErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func registerVipleLiveID(
+        email: String,
+        password: String,
+        firstName: String,
+        lastName: String,
+        displayName: String
+    ) async {
+        isBusyAuth = true
+        authErrorMessage = nil
+        defer { isBusyAuth = false }
+
+        do {
+            let res: ChatMeAuthResponse = try await api.postJSON("/auth/register", body: [
+                "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
+                "password": password,
+                "firstName": firstName.trimmingCharacters(in: .whitespacesAndNewlines),
+                "lastName": lastName.trimmingCharacters(in: .whitespacesAndNewlines),
+                "displayName": displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            ])
+            try await finalizeAuthResponse(res)
+        } catch {
+            authErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func signInWithOIDCBrowser() async {
+        isBusyAuth = true
+        authErrorMessage = nil
+        defer { isBusyAuth = false }
+
+        do {
+            let res = try await api.signInWithVipleLiveIDOIDC()
+            try await finalizeAuthResponse(res)
+        } catch {
+            let nsErr = error as NSError
+            if nsErr.code == 1 { return } // Annulation volontaire ASWebAuthenticationSession
+            authErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func continueWithCrossAppAccount(_ account: ChatMeCrossAppAccount) async {
+        isBusyAuth = true
+        authErrorMessage = nil
+        defer { isBusyAuth = false }
+
+        do {
+            if !account.vipleToken.isEmpty {
+                let res: ChatMeAuthResponse = try await api.postJSON("/auth/oidc", body: [
+                    "vipleToken": account.vipleToken,
+                    "email": account.email
+                ])
+                if res.ok {
+                    try await finalizeAuthResponse(res)
+                    return
+                }
+            }
+
+            let resSSO: ChatMeAuthResponse = try await api.postJSON("/sso/accept", body: [
+                "deviceId": ChatMeDeviceIdentity.resolvedDeviceId(),
+                "email": account.email
+            ])
+            try await finalizeAuthResponse(resSSO)
+        } catch {
+            // Bascule automatique vers l'autorisation OIDC navigateur intégré si le jeton local a expiré
+            await signInWithOIDCBrowser()
+        }
+    }
+
+    public func handleAppleSignIn(
+        appleUserId: String,
+        email: String?,
+        firstName: String?,
+        lastName: String?,
+        identityToken: String?
+    ) async {
+        isBusyAuth = true
+        authErrorMessage = nil
+        defer { isBusyAuth = false }
+
+        do {
+            let res: ChatMeAuthResponse = try await api.postJSON("/auth/apple", body: [
+                "AppleUserId": appleUserId,
+                "Email": email ?? "",
+                "FirstName": firstName ?? "",
+                "LastName": lastName ?? "",
+                "IdentityToken": identityToken ?? ""
+            ])
+            if res.needsOnboarding == true {
+                self.pendingAppleUserId = res.appleUserId ?? appleUserId
+                self.pendingAppleEmail = res.appleEmail ?? (email ?? "")
+                self.pendingAppleFirstName = res.suggestedFirstName ?? (firstName ?? "")
+                self.pendingAppleLastName = res.suggestedLastName ?? (lastName ?? "")
+                return
+            }
+            try await finalizeAuthResponse(res)
+        } catch {
+            authErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func completeAppleOnboarding(
+        vipleMailUser: String,
+        firstName: String,
+        lastName: String,
+        displayName: String
+    ) async {
+        guard let appleId = pendingAppleUserId else { return }
+        isBusyAuth = true
+        authErrorMessage = nil
+        defer { isBusyAuth = false }
+
+        do {
+            let res: ChatMeAuthResponse = try await api.postJSON("/auth/apple-complete", body: [
+                "AppleUserId": appleId,
+                "AppleEmail": pendingAppleEmail,
+                "VipleMailUser": vipleMailUser,
+                "FirstName": firstName,
+                "LastName": lastName,
+                "DisplayName": displayName
+            ])
+            self.pendingAppleUserId = nil
+            try await finalizeAuthResponse(res)
+        } catch {
+            authErrorMessage = error.localizedDescription
+        }
+    }
+
+    public func linkExistingVipleAccountToApple(email: String, password: String) async {
+        guard let appleId = pendingAppleUserId else { return }
+        isBusyAuth = true
+        authErrorMessage = nil
+        defer { isBusyAuth = false }
+
+        do {
+            let res: ChatMeAuthResponse = try await api.postJSON("/auth/apple-link", body: [
+                "AppleUserId": appleId,
+                "AppleEmail": pendingAppleEmail,
+                "Email": email,
+                "Password": password
+            ])
+            self.pendingAppleUserId = nil
+            try await finalizeAuthResponse(res)
+        } catch {
+            authErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func finalizeAuthResponse(_ res: ChatMeAuthResponse) async throws {
+        guard res.ok, let token = res.token, !token.isEmpty, let user = res.user else {
+            throw NSError(domain: "VipleChatMeAuth", code: 401, userInfo: [
+                NSLocalizedDescriptionKey: res.error ?? "Connexion Viple Live ID refusée."
+            ])
+        }
+        api.bearerToken = token
+        api.vipleNativeToken = res.vipleToken
+        api.persistCrossAppSession(user: user, vipleToken: res.vipleToken)
+        self.me = user
+        self.isAuthenticated = true
+        ChatMeHaptics.success()
+
+        await refreshBootstrap()
+        api.connectWebSocket()
+        await ChatMeNotificationManager.shared.requestPermissionsAndRegisterAPNs()
+    }
+
+    public func signOut() async {
+        await api.postFireAndForget("/sso/clear", body: [
+            "deviceId": ChatMeDeviceIdentity.resolvedDeviceId()
+        ])
+        api.disconnectWebSocket()
+        ChatMeAudioEngine.shared.stopPlayback()
+        ChatMeNotificationManager.shared.clearDeliveredNotifications()
+        api.bearerToken = nil
+        api.vipleNativeToken = nil
+
+        isAuthenticated = false
+        me = ChatMeUser()
+        conversations = []
+        messagesByConversation = [:]
+        contacts = []
+        incomingRequests = []
+        outgoingRequests = []
+        stories = []
+        calls = []
+        starredMessages = []
+        starredMessageIds = []
+        activeCall = nil
+    }
+
+    // MARK: - 2. Bootstrap & Réception Temps Réel WebSocket
+
+    public func refreshBootstrap() async {
+        do {
+            let boot: ChatMeBootstrapResponse = try await api.getJSON("/bootstrap")
+            if boot.ok, let meUser = boot.me {
+                applyBootstrap(boot, meUser: meUser)
+            }
+        } catch {}
+    }
+
+    public func refreshBootstrapSilently() async {
+        guard isAuthenticated else { return }
+        await refreshBootstrap()
+    }
+
+    private func applyBootstrap(_ boot: ChatMeBootstrapResponse, meUser: ChatMeUser) {
+        self.me = meUser
+        self.conversations = boot.conversations
+        self.contacts = boot.contacts
+        self.incomingRequests = boot.incomingRequests
+        self.outgoingRequests = boot.outgoingRequests
+        self.stories = boot.stories
+        self.calls = boot.calls
+        self.starredMessageIds = Set(boot.starredMessageIds)
+        if !boot.themes.isEmpty {
+            self.themes = boot.themes
+        }
+    }
+
+    private func handleRealtimeFrame(_ frame: ChatMeRealtimeFrame) {
+        switch frame.type {
+        case "message.new":
+            struct NewMsgPayload: Decodable {
+                let conversationId: Int
+                let message: ChatMeMessage
+            }
+            guard let decoded = try? decoder.decode(NewMsgPayload.self, from: frame.rawDataJSON) else { return }
+            appendOrReplaceMessage(decoded.message, in: decoded.conversationId)
+
+            if decoded.message.senderId != me.id {
+                if activeOpenConversationId == decoded.conversationId {
+                    Task { await markConversationRead(decoded.conversationId) }
+                } else {
+                    ChatMeNotificationManager.shared.postLocalIncomingMessageBanner(
+                        senderName: decoded.message.senderName,
+                        preview: decoded.message.body.isEmpty ? "Nouveau message" : decoded.message.body,
+                        conversationId: decoded.conversationId
+                    )
+                }
+            }
+            Task { await refreshConversationHeader(decoded.conversationId) }
+
+        case "message.updated":
+            struct UpdMsgPayload: Decodable {
+                let conversationId: Int
+                let message: ChatMeMessage
+            }
+            guard let decoded = try? decoder.decode(UpdMsgPayload.self, from: frame.rawDataJSON) else { return }
+            appendOrReplaceMessage(decoded.message, in: decoded.conversationId)
+
+        case "message.deleted":
+            struct DelMsgPayload: Decodable {
+                let conversationId: Int
+                let messageId: Int
+            }
+            guard let decoded = try? decoder.decode(DelMsgPayload.self, from: frame.rawDataJSON),
+                  var list = messagesByConversation[decoded.conversationId],
+                  let idx = list.firstIndex(where: { $0.id == decoded.messageId }) else { return }
+            list[idx].deletedForEveryone = true
+            list[idx].kind = "deleted"
+            list[idx].body = "Ce message a été retiré"
+            list[idx].mediaUrl = ""
+            messagesByConversation[decoded.conversationId] = list
+
+        case "conversation.read":
+            struct ReadPayload: Decodable {
+                let conversationId: Int
+                let readerUserId: Int
+                let lastReadMessageId: Int
+            }
+            guard let decoded = try? decoder.decode(ReadPayload.self, from: frame.rawDataJSON),
+                  decoded.readerUserId != me.id,
+                  var list = messagesByConversation[decoded.conversationId] else { return }
+            for i in list.indices where list[i].senderId == me.id && list[i].id <= decoded.lastReadMessageId {
+                list[i].receiptState = "read"
+            }
+            messagesByConversation[decoded.conversationId] = list
+
+        case "typing.changed":
+            struct TypingPayload: Decodable {
+                let conversationId: Int
+                let userId: Int
+                let kind: String
+                let active: Bool
+            }
+            guard let decoded = try? decoder.decode(TypingPayload.self, from: frame.rawDataJSON),
+                  let idx = conversations.firstIndex(where: { $0.id == decoded.conversationId }) else { return }
+            var indicators = conversations[idx].typingUsers.filter { $0.userId != decoded.userId }
+            if decoded.active && decoded.userId != me.id {
+                indicators.append(ChatMeTypingIndicator(userId: decoded.userId, kind: decoded.kind))
+            }
+            conversations[idx].typingUsers = indicators
+
+        case "presence.changed":
+            struct PresencePayload: Decodable {
+                let userId: Int
+                let online: Bool
+                let lastSeenUtc: String
+            }
+            guard let decoded = try? decoder.decode(PresencePayload.self, from: frame.rawDataJSON) else { return }
+            for i in contacts.indices where contacts[i].id == decoded.userId {
+                contacts[i].isOnline = decoded.online
+                contacts[i].lastSeenUtc = decoded.lastSeenUtc
+            }
+            for i in conversations.indices where conversations[i].peer?.id == decoded.userId {
+                conversations[i].isOnline = decoded.online
+                conversations[i].peer?.isOnline = decoded.online
+                conversations[i].peer?.lastSeenUtc = decoded.lastSeenUtc
+            }
+
+        case "conversation.created", "conversation.updated":
+            Task { await refreshBootstrapSilently() }
+
+        case "contacts.updated":
+            Task { await reloadContacts() }
+
+        case "story.new":
+            Task { await reloadStories() }
+
+        case "call.incoming":
+            guard let incoming = try? decoder.decode(ChatMeCallRecord.self, from: frame.rawDataJSON) else { return }
+            let isCaller = incoming.caller?.id == me.id
+            var enriched = incoming
+            enriched.isOutgoing = isCaller
+            enriched.peer = isCaller ? incoming.callee : incoming.caller
+            self.activeCall = enriched
+            ChatMeHaptics.medium()
+
+        case "call.state":
+            struct CallStatePayload: Decodable {
+                let callId: String
+                let status: String
+            }
+            guard let decoded = try? decoder.decode(CallStatePayload.self, from: frame.rawDataJSON) else { return }
+            if activeCall?.id == decoded.callId {
+                activeCall?.status = decoded.status
+                if decoded.status == "connected" {
+                    startCallTimer()
+                } else if decoded.status == "ended" || decoded.status == "declined" || decoded.status == "missed" {
+                    stopCallTimer()
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 800_000_000)
+                        if self.activeCall?.id == decoded.callId {
+                            self.activeCall = nil
+                        }
+                        await self.reloadCalls()
+                    }
+                }
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func appendOrReplaceMessage(_ msg: ChatMeMessage, in conversationId: Int) {
+        var list = messagesByConversation[conversationId] ?? []
+        if let idx = list.firstIndex(where: { $0.id == msg.id || (!msg.clientMsgId.isEmpty && $0.clientMsgId == msg.clientMsgId) }) {
+            list[idx] = msg
+        } else {
+            list.append(msg)
+            list.sort { (a: ChatMeMessage, b: ChatMeMessage) -> Bool in
+                a.id < b.id
+            }
+        }
+        messagesByConversation[conversationId] = list
+    }
+
+    private func refreshConversationHeader(_ conversationId: Int) async {
+        if let env: ChatMeConversationEnvelope = try? await api.getJSON("/conversations/\(conversationId)"),
+           let updated = env.conversation {
+            upsertConversation(updated)
+        }
+    }
+
+    private func upsertConversation(_ updated: ChatMeConversation) {
+        if let idx = conversations.firstIndex(where: { $0.id == updated.id }) {
+            conversations[idx] = updated
+        } else {
+            conversations.insert(updated, at: 0)
+        }
+        conversations.sort { (a: ChatMeConversation, b: ChatMeConversation) -> Bool in
+            if a.isPinned != b.isPinned { return a.isPinned && !b.isPinned }
+            return a.lastMessageAtUtc > b.lastMessageAtUtc
+        }
+    }
+
+    // MARK: - 3. Actions Discussions & Messages Riches
+
+    public func loadMessages(for conversationId: Int) async {
+        do {
+            let res: ChatMeMessagesResponse = try await api.getJSON("/conversations/\(conversationId)/messages", queryItems: [
+                URLQueryItem(name: "limit", value: "100")
+            ])
+            if res.ok {
+                self.messagesByConversation[conversationId] = res.messages
+            }
+            await markConversationRead(conversationId)
+        } catch {}
+    }
+
+    public func markConversationRead(_ conversationId: Int) async {
+        if let idx = conversations.firstIndex(where: { $0.id == conversationId }) {
+            conversations[idx].unreadCount = 0
+        }
+        await api.postFireAndForget("/conversations/\(conversationId)/read")
+    }
+
+    public func sendText(_ text: String, in conversationId: Int, replyToId: Int? = nil) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let clientMsgId = UUID().uuidString.lowercased()
+        var payload: [String: Any] = [
+            "kind": "text",
+            "body": trimmed,
+            "clientMsgId": clientMsgId
+        ]
+        if let replyToId { payload["replyToId"] = replyToId }
+
+        do {
+            let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: payload)
+            if let msg = res.message {
+                appendOrReplaceMessage(msg, in: conversationId)
+                await refreshConversationHeader(conversationId)
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func sendSticker(_ emojiSticker: String, in conversationId: Int) async {
+        do {
+            let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: [
+                "kind": "sticker",
+                "body": emojiSticker,
+                "clientMsgId": UUID().uuidString.lowercased()
+            ])
+            if let msg = res.message {
+                appendOrReplaceMessage(msg, in: conversationId)
+                await refreshConversationHeader(conversationId)
+            }
+        } catch {}
+    }
+
+    public func sendVoiceMessage(
+        data: Data,
+        duration: Double,
+        waveform: [Double],
+        in conversationId: Int,
+        replyToId: Int? = nil
+    ) async {
+        let waveJSON = (try? JSONSerialization.data(withJSONObject: waveform)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        var fields: [String: String] = [
+            "conversationId": "\(conversationId)",
+            "voice": "true",
+            "kind": "voice",
+            "durationSeconds": String(format: "%.2f", duration),
+            "waveform": waveJSON,
+            "clientMsgId": UUID().uuidString.lowercased()
+        ]
+        if let replyToId { fields["replyToId"] = "\(replyToId)" }
+
+        do {
+            let res = try await api.uploadMediaMultipart(
+                fileData: data,
+                fileName: "vocal_\(Int(Date().timeIntervalSince1970)).m4a",
+                mimeType: "audio/mp4",
+                fields: fields
+            )
+            if let msg = res.message {
+                appendOrReplaceMessage(msg, in: conversationId)
+                await refreshConversationHeader(conversationId)
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func sendPhotoOrVideo(
+        data: Data,
+        fileName: String,
+        mimeType: String,
+        caption: String,
+        in conversationId: Int,
+        replyToId: Int? = nil
+    ) async {
+        var fields: [String: String] = [
+            "conversationId": "\(conversationId)",
+            "caption": caption,
+            "clientMsgId": UUID().uuidString.lowercased()
+        ]
+        if let replyToId { fields["replyToId"] = "\(replyToId)" }
+
+        do {
+            let res = try await api.uploadMediaMultipart(
+                fileData: data,
+                fileName: fileName,
+                mimeType: mimeType,
+                fields: fields
+            )
+            if let msg = res.message {
+                appendOrReplaceMessage(msg, in: conversationId)
+                await refreshConversationHeader(conversationId)
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func sendPoll(
+        question: String,
+        options: [String],
+        allowMultiple: Bool,
+        in conversationId: Int
+    ) async {
+        do {
+            let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: [
+                "kind": "poll",
+                "pollQuestion": question,
+                "pollOptions": options,
+                "pollAllowMultiple": allowMultiple,
+                "clientMsgId": UUID().uuidString.lowercased()
+            ])
+            if let msg = res.message {
+                appendOrReplaceMessage(msg, in: conversationId)
+                await refreshConversationHeader(conversationId)
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func sendLocation(latitude: Double, longitude: Double, label: String, in conversationId: Int) async {
+        do {
+            let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: [
+                "kind": "location",
+                "body": label,
+                "latitude": latitude,
+                "longitude": longitude,
+                "locationLabel": label,
+                "clientMsgId": UUID().uuidString.lowercased()
+            ])
+            if let msg = res.message {
+                appendOrReplaceMessage(msg, in: conversationId)
+                await refreshConversationHeader(conversationId)
+            }
+        } catch {}
+    }
+
+    public func sendSharedContact(_ contact: ChatMeUser, in conversationId: Int) async {
+        let contactDict: [String: Any] = [
+            "userId": contact.id,
+            "displayName": contact.displayName,
+            "handle": contact.handle,
+            "vipleMail": contact.vipleMail,
+            "avatarUrl": contact.avatarUrl
+        ]
+        do {
+            let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: [
+                "kind": "contact",
+                "body": contact.displayName,
+                "sharedContact": contactDict,
+                "clientMsgId": UUID().uuidString.lowercased()
+            ])
+            if let msg = res.message {
+                appendOrReplaceMessage(msg, in: conversationId)
+                await refreshConversationHeader(conversationId)
+            }
+        } catch {}
+    }
+
+    public func notifyTyping(in conversationId: Int, kind: String = "typing", active: Bool) {
+        Task {
+            await api.postFireAndForget("/conversations/\(conversationId)/typing", body: [
+                "kind": kind,
+                "active": active
+            ])
+        }
+    }
+
+    public func toggleReaction(messageId: Int, emoji: String, in conversationId: Int) async {
+        ChatMeHaptics.light()
+        if let res: ChatMeSingleMessageResponse = try? await api.postJSON("/messages/\(messageId)/react", body: ["emoji": emoji]),
+           let updated = res.message {
+            appendOrReplaceMessage(updated, in: conversationId)
+        }
+    }
+
+    public func votePoll(messageId: Int, optionId: String, in conversationId: Int) async {
+        ChatMeHaptics.light()
+        if let res: ChatMeSingleMessageResponse = try? await api.postJSON("/messages/\(messageId)/poll-vote", body: ["optionId": optionId]),
+           let updated = res.message {
+            appendOrReplaceMessage(updated, in: conversationId)
+        }
+    }
+
+    public func editMessage(messageId: Int, newBody: String, in conversationId: Int) async {
+        if let res: ChatMeSingleMessageResponse = try? await api.postJSON("/messages/\(messageId)/edit", body: ["body": newBody]),
+           let updated = res.message {
+            appendOrReplaceMessage(updated, in: conversationId)
+        }
+    }
+
+    public func deleteMessageForEveryone(messageId: Int, in conversationId: Int) async {
+        await api.postFireAndForget("/messages/\(messageId)/delete")
+        if var list = messagesByConversation[conversationId],
+           let idx = list.firstIndex(where: { $0.id == messageId }) {
+            list[idx].deletedForEveryone = true
+            list[idx].kind = "deleted"
+            list[idx].body = "Ce message a été retiré"
+            messagesByConversation[conversationId] = list
+        }
+    }
+
+    public func toggleStarMessage(messageId: Int, in conversationId: Int) async {
+        struct StarResp: Decodable { let ok: Bool; let isStarred: Bool }
+        if let res: StarResp = try? await api.postJSON("/messages/\(messageId)/star", body: [:]) {
+            if res.isStarred { starredMessageIds.insert(messageId) } else { starredMessageIds.remove(messageId) }
+            if var list = messagesByConversation[conversationId],
+               let idx = list.firstIndex(where: { $0.id == messageId }) {
+                list[idx].isStarred = res.isStarred
+                messagesByConversation[conversationId] = list
+            }
+        }
+    }
+
+    public func loadStarredMessages() async {
+        if let res: ChatMeMessagesResponse = try? await api.getJSON("/messages/starred") {
+            self.starredMessages = res.messages
+        }
+    }
+
+    public func forwardMessage(_ msg: ChatMeMessage, to targetConversationId: Int) async {
+        var payload: [String: Any] = [
+            "kind": msg.kind == "deleted" ? "text" : msg.kind,
+            "body": msg.body,
+            "mediaUrl": msg.mediaUrl,
+            "mediaName": msg.mediaName,
+            "mediaMime": msg.mediaMime,
+            "durationSeconds": msg.durationSeconds,
+            "forwardedFromName": msg.senderName,
+            "clientMsgId": UUID().uuidString.lowercased()
+        ]
+        if let lat = msg.latitude, let lon = msg.longitude {
+            payload["latitude"] = lat
+            payload["longitude"] = lon
+            payload["locationLabel"] = msg.locationLabel
+        }
+        if let res: ChatMeSingleMessageResponse = try? await api.postJSON("/conversations/\(targetConversationId)/messages", body: payload),
+           let created = res.message {
+            appendOrReplaceMessage(created, in: targetConversationId)
+            await refreshConversationHeader(targetConversationId)
+            showToast("Message transféré")
+        }
+    }
+
+    // MARK: - 4. Préférences, Thèmes, Groupes & Création de Discussion
+
+    public func startDirectConversation(with peerUserId: Int) async -> ChatMeConversation? {
+        if let env: ChatMeConversationEnvelope = try? await api.postJSON("/conversations/direct", body: ["peerUserId": peerUserId]),
+           let conv = env.conversation {
+            upsertConversation(conv)
+            return conv
+        }
+        return nil
+    }
+
+    public func createGroupConversation(
+        title: String,
+        description: String,
+        themeId: String,
+        memberIds: [Int]
+    ) async -> ChatMeConversation? {
+        do {
+            let env: ChatMeConversationEnvelope = try await api.postJSON("/conversations/group", body: [
+                "title": title,
+                "description": description,
+                "themeId": themeId,
+                "memberIds": memberIds
+            ])
+            if let conv = env.conversation {
+                upsertConversation(conv)
+                return conv
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return nil
+    }
+
+    public func setConversationPreference(
+        _ conv: ChatMeConversation,
+        isPinned: Bool? = nil,
+        isMuted: Bool? = nil,
+        isArchived: Bool? = nil,
+        unreadOverride: Bool? = nil
+    ) async {
+        var body: [String: Any] = [:]
+        if let isPinned { body["isPinned"] = isPinned }
+        if let isMuted { body["isMuted"] = isMuted }
+        if let isArchived { body["isArchived"] = isArchived }
+        if let unreadOverride { body["unreadOverride"] = unreadOverride }
+
+        if let env: ChatMeConversationEnvelope = try? await api.postJSON("/conversations/\(conv.id)/preferences", body: body),
+           let updated = env.conversation {
+            upsertConversation(updated)
+        }
+    }
+
+    public func updateConversationSettings(
+        conversationId: Int,
+        title: String? = nil,
+        description: String? = nil,
+        themeId: String? = nil,
+        disappearingSeconds: Int? = nil,
+        pinnedMessageId: Int? = nil,
+        clearPinned: Bool = false
+    ) async {
+        var body: [String: Any] = ["clearPinned": clearPinned]
+        if let title { body["title"] = title }
+        if let description { body["description"] = description }
+        if let themeId { body["themeId"] = themeId }
+        if let disappearingSeconds { body["disappearingSeconds"] = disappearingSeconds }
+        if let pinnedMessageId { body["pinnedMessageId"] = pinnedMessageId }
+
+        if let env: ChatMeConversationEnvelope = try? await api.postJSON("/conversations/\(conversationId)/settings", body: body),
+           let updated = env.conversation {
+            upsertConversation(updated)
+        }
+    }
+
+    public func leaveGroup(conversationId: Int) async {
+        await api.postFireAndForget("/conversations/\(conversationId)/leave")
+        conversations.removeAll { $0.id == conversationId }
+    }
+
+    // MARK: - 5. Contacts & Recherche Annuaire Viple Live ID
+
+    public func searchDirectory(query: String) async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2 else {
+            directoryResults = []
+            return
+        }
+        isSearchingDirectory = true
+        defer { isSearchingDirectory = false }
+
+        if let res: ChatMeUsersSearchResponse = try? await api.getJSON("/users/search", queryItems: [
+            URLQueryItem(name: "q", value: q)
+        ]) {
+            directoryResults = res.users
+        }
+    }
+
+    public func reloadContacts() async {
+        if let res: ChatMeContactsResponse = try? await api.getJSON("/contacts") {
+            contacts = res.contacts
+            incomingRequests = res.incomingRequests
+            outgoingRequests = res.outgoingRequests
+        }
+    }
+
+    public func sendFriendRequest(target: String) async {
+        do {
+            let res: ChatMeContactsResponse = try await api.postJSON("/contacts/request", body: ["target": target])
+            if res.ok {
+                contacts = res.contacts
+                incomingRequests = res.incomingRequests
+                outgoingRequests = res.outgoingRequests
+                showToast("Invitation envoyée sur Viple ChatMe")
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func respondFriendRequest(peerUserId: Int, accept: Bool) async {
+        if let res: ChatMeContactsResponse = try? await api.postJSON("/contacts/respond", body: [
+            "peerUserId": peerUserId,
+            "accept": accept
+        ]) {
+            contacts = res.contacts
+            incomingRequests = res.incomingRequests
+            outgoingRequests = res.outgoingRequests
+            if accept { await refreshBootstrapSilently() }
+        }
+    }
+
+    public func toggleFavoriteContact(peerUserId: Int, isFavorite: Bool) async {
+        await api.postFireAndForget("/contacts/favorite", body: [
+            "peerUserId": peerUserId,
+            "isFavorite": isFavorite
+        ])
+        await reloadContacts()
+    }
+
+    // MARK: - 6. Stories 24h & Note Bulle Messenger
+
+    public func reloadStories() async {
+        if let res: ChatMeStoriesResponse = try? await api.getJSON("/stories") {
+            stories = res.stories
+        }
+    }
+
+    public func publishTextStory(caption: String, gradientId: String) async {
+        if let res: ChatMeStoriesResponse = try? await api.postJSON("/stories", body: [
+            "kind": "text",
+            "caption": caption,
+            "backgroundGradient": gradientId
+        ]) {
+            stories = res.stories
+            ChatMeHaptics.success()
+        }
+    }
+
+    public func publishPhotoStory(imageData: Data, caption: String) async {
+        do {
+            let upload = try await api.uploadMediaMultipart(
+                fileData: imageData,
+                fileName: "story_\(Int(Date().timeIntervalSince1970)).jpg",
+                mimeType: "image/jpeg"
+            )
+            if let mediaUrl = upload.mediaUrl,
+               let res: ChatMeStoriesResponse = try? await api.postJSON("/stories", body: [
+                   "kind": "image",
+                   "caption": caption,
+                   "mediaUrl": mediaUrl
+               ]) {
+                stories = res.stories
+                ChatMeHaptics.success()
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func markStoryViewed(storyId: Int, reactionEmoji: String = "", replyText: String = "") async {
+        await api.postFireAndForget("/stories/\(storyId)/view", body: [
+            "reactionEmoji": reactionEmoji,
+            "replyText": replyText
+        ])
+        await reloadStories()
+    }
+
+    // MARK: - 7. Appels Audio & Vidéo
+
+    public func reloadCalls() async {
+        if let res: ChatMeCallsResponse = try? await api.getJSON("/calls") {
+            calls = res.calls
+        }
+    }
+
+    public func startCall(with peer: ChatMeUser, isVideo: Bool) async {
+        do {
+            let res: ChatMeStartCallResponse = try await api.postJSON("/calls/start", body: [
+                "peerUserId": peer.id,
+                "isVideo": isVideo
+            ])
+            if var call = res.call {
+                call.isOutgoing = true
+                call.peer = peer
+                self.activeCall = call
+                self.activeCallElapsedSeconds = 0
+                ChatMeHaptics.medium()
+
+                // Si appel vers le compte de démonstration @viple.chatme, décrochage simulé automatique après 1.5 s
+                if peer.handle == "viple.chatme" {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        if self.activeCall?.id == call.id {
+                            await self.answerIncomingCall()
+                        }
+                    }
+                }
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func answerIncomingCall() async {
+        guard let call = activeCall else { return }
+        await api.postFireAndForget("/calls/\(call.id)/state", body: ["action": "answer"])
+        activeCall?.status = "connected"
+        startCallTimer()
+    }
+
+    public func endOrDeclineActiveCall(decline: Bool = false) async {
+        guard let call = activeCall else { return }
+        stopCallTimer()
+        let action = decline ? "decline" : "end"
+        self.activeCall = nil
+        await api.postFireAndForget("/calls/\(call.id)/state", body: ["action": action])
+        await reloadCalls()
+    }
+
+    private func startCallTimer() {
+        stopCallTimer()
+        activeCallElapsedSeconds = 0
+        callTimerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, self.activeCall?.status == "connected" else { break }
+                self.activeCallElapsedSeconds += 1
+            }
+        }
+    }
+
+    private func stopCallTimer() {
+        callTimerTask?.cancel()
+        callTimerTask = nil
+    }
+
+    // MARK: - 8. Profil, Confidentialité & Appareils Connectés
+
+    public func updateProfile(
+        displayName: String? = nil,
+        handle: String? = nil,
+        aboutBio: String? = nil,
+        moodEmoji: String? = nil,
+        moodText: String? = nil,
+        noteText: String? = nil,
+        avatarColor: String? = nil,
+        readReceiptsEnabled: Bool? = nil,
+        onlineVisible: Bool? = nil
+    ) async -> Bool {
+        var body: [String: Any] = [:]
+        if let displayName { body["displayName"] = displayName }
+        if let handle { body["handle"] = handle }
+        if let aboutBio { body["aboutBio"] = aboutBio }
+        if let moodEmoji { body["moodEmoji"] = moodEmoji }
+        if let moodText { body["moodText"] = moodText }
+        if let noteText { body["noteText"] = noteText }
+        if let avatarColor { body["avatarColor"] = avatarColor }
+        if let readReceiptsEnabled { body["readReceiptsEnabled"] = readReceiptsEnabled }
+        if let onlineVisible { body["onlineVisible"] = onlineVisible }
+
+        do {
+            let res: ChatMeAuthResponse = try await api.postJSON("/profile/update", body: body)
+            if let updated = res.user {
+                self.me = updated
+                api.persistCrossAppSession(user: updated, vipleToken: api.vipleNativeToken)
+                return true
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return false
+    }
+
+    public func uploadNewAvatar(imageData: Data) async {
+        do {
+            let res = try await api.uploadProfileAvatar(imageData: imageData)
+            if let updated = res.user {
+                self.me = updated
+                showToast("Photo de profil mise à jour")
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func loadConnectedDevices() async {
+        if let res: ChatMeDevicesResponse = try? await api.getJSON("/devices") {
+            connectedDevices = res.devices
+        }
+    }
+
+    public func revokeDevice(_ deviceId: String) async {
+        if let res: ChatMeDevicesResponse = try? await api.postJSON("/devices/revoke", body: ["deviceId": deviceId]) {
+            connectedDevices = res.devices
+        }
+    }
+
+    public func showToast(_ text: String) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+            toastBannerMessage = text
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            if self?.toastBannerMessage == text {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    self?.toastBannerMessage = nil
+                }
+            }
+        }
+    }
+}
