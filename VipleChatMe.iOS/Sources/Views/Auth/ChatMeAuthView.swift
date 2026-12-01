@@ -234,7 +234,7 @@ public struct ChatMeAuthView: View {
                     Image(systemName: "envelope.fill")
                         .foregroundStyle(.white.opacity(0.65))
                         .frame(width: 20)
-                    TextField("Adresse @viplemail.fr ou e-mail", text: $email)
+                    TextField("Identifiant, @viplemail.fr ou e-mail", text: $email)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
