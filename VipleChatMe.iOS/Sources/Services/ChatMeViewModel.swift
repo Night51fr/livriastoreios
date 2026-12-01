@@ -42,7 +42,11 @@ public final class ChatMeViewModel: ObservableObject {
     // Navigation principale
     @Published public var selectedTab: MainTab = .chats
     @Published public var activeChatFilter: ChatFilter = .all
-    @Published public var activeOpenConversationId: Int? = nil
+    @Published public var activeOpenConversationId: Int? = nil {
+        didSet {
+            ChatMeNotificationManager.shared.setActiveVisibleConversation(activeOpenConversationId)
+        }
+    }
 
     // Données principales
     @Published public var me: ChatMeUser = ChatMeUser()
@@ -403,11 +407,12 @@ public final class ChatMeViewModel: ObservableObject {
             }
             guard let decoded = try? decoder.decode(NewMsgPayload.self, from: frame.rawDataJSON) else { return }
             appendOrReplaceMessage(decoded.message, in: decoded.conversationId)
+            ChatMeNotificationManager.shared.noteLatestMessageId(decoded.message.id)
 
             if decoded.message.senderId != me.id {
                 if activeOpenConversationId == decoded.conversationId {
                     Task { await markConversationRead(decoded.conversationId) }
-                } else {
+                } else if ChatMeNotificationManager.shared.apnsHexToken.isEmpty {
                     let previewText: String = {
                         switch decoded.message.kind {
                         case "voice": return "🎙️ Message vocal"
@@ -418,6 +423,7 @@ public final class ChatMeViewModel: ObservableObject {
                         }
                     }()
                     ChatMeNotificationManager.shared.postLocalIncomingMessageBanner(
+                        messageId: decoded.message.id,
                         senderName: decoded.message.senderName,
                         preview: previewText,
                         conversationId: decoded.conversationId
@@ -591,6 +597,9 @@ public final class ChatMeViewModel: ObservableObject {
             ])
             if res.ok {
                 self.messagesByConversation[conversationId] = res.messages
+                if let maxId = res.messages.map(\.id).max() {
+                    ChatMeNotificationManager.shared.noteLatestMessageId(maxId)
+                }
             }
             await markConversationRead(conversationId)
         } catch {}

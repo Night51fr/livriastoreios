@@ -46,6 +46,57 @@ public enum ChatMeBackgroundScheduler {
 }
 #endif
 
+private final class ChatMeNotifDedupState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var notifiedMessageIds: [Int] = []
+    private var notifiedMessageSet: Set<Int> = []
+    private var activeVisibleConversationId: Int? = nil
+
+    init() {
+        if let saved = UserDefaults.standard.array(forKey: "viple.chatme.notif.seenMessageIds.v1") as? [Int] {
+            self.notifiedMessageIds = Array(saved.suffix(300))
+            self.notifiedMessageSet = Set(self.notifiedMessageIds)
+        }
+    }
+
+    func setActiveConversation(_ convId: Int?) {
+        lock.lock()
+        activeVisibleConversationId = convId
+        lock.unlock()
+    }
+
+    func getActiveConversation() -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeVisibleConversationId
+    }
+
+    /// Retourne `true` uniquement la première fois qu'un `messageId` est présenté en notification.
+    func tryMarkMessagePresented(_ messageId: Int) -> Bool {
+        guard messageId > 0 else { return true }
+        lock.lock()
+        defer { lock.unlock() }
+        if notifiedMessageSet.contains(messageId) {
+            return false
+        }
+        notifiedMessageSet.insert(messageId)
+        notifiedMessageIds.append(messageId)
+        if notifiedMessageIds.count > 300 {
+            let removed = notifiedMessageIds.removeFirst()
+            notifiedMessageSet.remove(removed)
+        }
+        UserDefaults.standard.set(notifiedMessageIds, forKey: "viple.chatme.notif.seenMessageIds.v1")
+        return true
+    }
+
+    func hasAlreadyPresented(_ messageId: Int) -> Bool {
+        guard messageId > 0 else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return notifiedMessageSet.contains(messageId)
+    }
+}
+
 @MainActor
 public final class ChatMeNotificationManager: NSObject, ObservableObject {
     public static let shared = ChatMeNotificationManager()
@@ -55,10 +106,17 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
     @Published public var pendingConversationDeepLinkId: Int? = nil
 
     private static let lastSeenNotifIdKey = "viple.chatme.notif.lastMessageId.v1"
+    private static let savedApnsHexKey = "viple.chatme.notif.apnsHexToken.v1"
+    nonisolated fileprivate static let dedup = ChatMeNotifDedupState()
 
     public override init() {
+        self.apnsHexToken = UserDefaults.standard.string(forKey: Self.savedApnsHexKey) ?? ""
         super.init()
         UNUserNotificationCenter.current().delegate = self
+    }
+
+    public func setActiveVisibleConversation(_ conversationId: Int?) {
+        Self.dedup.setActiveConversation(conversationId)
     }
 
     public func requestPermissionsAndRegisterAPNs() async {
@@ -75,6 +133,7 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
     public func didReceiveAPNsDeviceToken(_ tokenData: Data) {
         let hex = tokenData.map { String(format: "%02x", $0) }.joined()
         self.apnsHexToken = hex
+        UserDefaults.standard.set(hex, forKey: Self.savedApnsHexKey)
         Task { @MainActor in
             await ChatMeAPIClient.shared.postFireAndForget("/devices/push-token", body: [
                 "deviceId": ChatMeDeviceIdentity.resolvedDeviceId(),
@@ -102,35 +161,59 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
             URLQueryItem(name: "sinceId", value: "\(sinceId)")
         ]), res.ok, !res.notifications.isEmpty {
             var maxId = sinceId
+            let hasRemoteAPNs = !apnsHexToken.isEmpty
             for item in res.notifications.reversed() {
                 if item.messageId > maxId { maxId = item.messageId }
-                postLocalIncomingMessageBanner(
-                    senderName: item.senderName,
-                    preview: item.preview,
-                    conversationId: item.conversationId
-                )
+                // Lorsque le push distant APNs est actif sur l'iPhone, APNs a déjà délivré la notification :
+                // ne jamais replanifier une notification locale en doublon.
+                if !hasRemoteAPNs && sinceId > 0 {
+                    postLocalIncomingMessageBanner(
+                        messageId: item.messageId,
+                        senderName: item.senderName,
+                        preview: item.preview,
+                        conversationId: item.conversationId
+                    )
+                }
             }
             UserDefaults.standard.set(maxId, forKey: Self.lastSeenNotifIdKey)
         }
     }
 
     public func noteLatestMessageId(_ messageId: Int) {
+        guard messageId > 0 else { return }
         let cur = UserDefaults.standard.integer(forKey: Self.lastSeenNotifIdKey)
         if messageId > cur {
             UserDefaults.standard.set(messageId, forKey: Self.lastSeenNotifIdKey)
         }
     }
 
-    public func postLocalIncomingMessageBanner(senderName: String, preview: String, conversationId: Int) {
+    public func postLocalIncomingMessageBanner(
+        messageId: Int? = nil,
+        senderName: String,
+        preview: String,
+        conversationId: Int
+    ) {
         guard authorizationGranted else { return }
+        // Si APNs est actif sur l'appareil, la notification système provient uniquement d'APNs (évite tout doublon).
+        guard apnsHexToken.isEmpty else { return }
+        if let mid = messageId, Self.dedup.hasAlreadyPresented(mid) {
+            return
+        }
+
         let content = UNMutableNotificationContent()
         content.title = senderName
         content.body = preview
         content.sound = .default
-        content.userInfo = ["conversationId": conversationId]
+        content.threadIdentifier = "chatme-conv-\(conversationId)"
+        var info: [String: Any] = ["conversationId": conversationId]
+        if let mid = messageId {
+            info["messageId"] = mid
+        }
+        content.userInfo = info
 
+        let reqId = messageId.map { "chatme-msg-\($0)" } ?? "chatme-conv-\(conversationId)"
         let req = UNNotificationRequest(
-            identifier: "chatme.msg.\(UUID().uuidString)",
+            identifier: reqId,
             content: content,
             trigger: nil
         )
@@ -151,6 +234,23 @@ extension ChatMeNotificationManager: UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        let info = notification.request.content.userInfo
+        let convId = (info["conversationId"] as? Int) ?? (info["conversationId"] as? String).flatMap(Int.init)
+        let msgId = (info["messageId"] as? Int) ?? (info["messageId"] as? String).flatMap(Int.init)
+
+        // Si l'utilisateur a déjà cette conversation ouverte sous les yeux, ne pas afficher de bannière redondante.
+        if let convId, Self.dedup.getActiveConversation() == convId {
+            if let msgId { _ = Self.dedup.tryMarkMessagePresented(msgId) }
+            completionHandler([])
+            return
+        }
+
+        // Déduplication stricte par messageId : garantit au maximum 1 seule notification par message.
+        if let msgId, !Self.dedup.tryMarkMessagePresented(msgId) {
+            completionHandler([])
+            return
+        }
+
         completionHandler([.banner, .sound, .list])
     }
 
