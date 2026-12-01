@@ -389,13 +389,18 @@ public struct ChatThreadView: View {
         if conv.isGroup {
             return "\(conv.members.count) participants · toucher pour infos"
         }
+        if conv.peer?.handle == "chatme" {
+            return "Compte officiel @chatme"
+        }
         if conv.isOnline {
             return "En ligne"
         }
-        if let seen = conv.peer?.lastSeenUtc, !seen.isEmpty {
-            return "Vu \(ChatMeDateFormatter.shortRelativeTime(from: seen))"
+        if conv.peer?.usesChatMe == true,
+           let seen = conv.peer?.lastSeenUtc,
+           let realSeen = ChatMeDateFormatter.realSyncedLastSeenText(from: seen) {
+            return realSeen
         }
-        return "@\(conv.peer?.handle ?? "viple")"
+        return ""
     }
 
     private func pinnedMessageBanner(_ pinned: ChatMePinnedMessageSummary) -> some View {

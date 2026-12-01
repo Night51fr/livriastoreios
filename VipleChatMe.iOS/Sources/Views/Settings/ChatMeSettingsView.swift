@@ -39,6 +39,25 @@ public struct ChatMeSettingsView: View {
                         } label: {
                             Label("Aperçu de mon profil public", systemImage: "person.crop.rectangle.stack.fill")
                         }
+
+                        if let gaming = vm.me.gamerHub, gaming.hasProfile {
+                            NavigationLink {
+                                UserProfileDetailView(initialUser: vm.me)
+                                    .environmentObject(vm)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "gamecontroller.fill")
+                                        .foregroundStyle(ChatMePalette.aquaMint)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Profil Gamer Hub · @\(gaming.gamerHandle)")
+                                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                        Text("Niveau \(gaming.level) · \(gaming.xp) XP")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if vm.isAdmin {
@@ -866,10 +885,12 @@ public struct BlockedUsersListView: View {
     }
 }
 
-// MARK: - Vue « Crédits » (Strictement `Viple ID` pour l'auth et `Viple Visio` pour appels/caméra)
+// MARK: - Vue « Crédits » (Créateur pour chaque crédit + `Viple ID` + `Viple Visio` + `MailRTE` sans jargon + lien Newswire)
 
 public struct ChatMeCreditsView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
+    @State private var showingMailRteInfoSheet: Bool = false
 
     public init() {}
 
@@ -878,45 +899,89 @@ public struct ChatMeCreditsView: View {
         let icon: String
         let tint: Color
         let title: String
+        let creator: String
         let role: String
+        let detailedInfo: String?
+        let articleUrlString: String?
+        let articleButtonTitle: String?
     }
+
+    private static let mailRtePlainExplanation =
+        "Cenelis MailRTE est la protection conçue par Cenelis SA pour garder vos messages et vos courriers strictement confidentiels. Lorsqu'elle est activée dans une discussion ou un canal, seules les personnes de l'échange peuvent lire ce que vous partagez, et vous gardez à tout moment la possibilité d'en limiter la durée de lecture ou d'en retirer l'accès instantanément."
+
+    private static let mailRteNewswireUrl =
+        "https://newswire.cenelis.com/article/cenelis-mailrte-protocole-chiffrement-temps-reel-post-quantique"
 
     private let items: [CreditEntry] = [
         CreditEntry(
             icon: "swift",
             tint: Color(chatMeHex: "#F05138"),
             title: "SwiftUI",
-            role: "Interface iOS native, animations fluides et gestes tactiles"
+            creator: "Apple Inc.",
+            role: "Interface iOS native, animations fluides et gestes tactiles",
+            detailedInfo: nil,
+            articleUrlString: nil,
+            articleButtonTitle: nil
         ),
         CreditEntry(
             icon: "person.badge.shield.checkmark.fill",
             tint: ChatMePalette.electricBlue,
             title: "Viple ID",
-            role: "Authentification et compte personnel unifié"
+            creator: "Cenelis SA",
+            role: "Authentification et compte personnel unifié",
+            detailedInfo: nil,
+            articleUrlString: nil,
+            articleButtonTitle: nil
         ),
         CreditEntry(
             icon: "video.badge.waveform.fill",
             tint: ChatMePalette.aquaMint,
             title: "Viple Visio",
-            role: "Appels vocaux, caméra et vidéo en direct"
+            creator: "Cenelis SA",
+            role: "Appels vocaux, caméra et vidéo en direct",
+            detailedInfo: nil,
+            articleUrlString: nil,
+            articleButtonTitle: nil
         ),
         CreditEntry(
             icon: "map.fill",
             tint: Color(chatMeHex: "#22C55E"),
             title: "MapKit",
-            role: "Carte interactive pour retrouver vos amis"
+            creator: "Apple Inc.",
+            role: "Carte interactive pour retrouver vos amis",
+            detailedInfo: nil,
+            articleUrlString: nil,
+            articleButtonTitle: nil
         ),
         CreditEntry(
             icon: "lock.shield.fill",
             tint: ChatMePalette.violetPulse,
-            title: "Cenelis MailRTE",
-            role: "Protection des canaux chiffrés au format .mrte"
+            title: "MailRTE",
+            creator: "Cenelis SA",
+            role: "Protection en temps réel de vos discussions et canaux privés",
+            detailedInfo: mailRtePlainExplanation,
+            articleUrlString: mailRteNewswireUrl,
+            articleButtonTitle: "Lire l'article sur Cenelis Newswire"
         ),
         CreditEntry(
             icon: "books.vertical.fill",
             tint: Color(chatMeHex: "#F59E0B"),
             title: "Livria",
-            role: "Catalogue de livres, listes de lecture et profil Livria Social"
+            creator: "Cenelis SA",
+            role: "Catalogue de livres, listes de lecture et profil Livria Social",
+            detailedInfo: nil,
+            articleUrlString: nil,
+            articleButtonTitle: nil
+        ),
+        CreditEntry(
+            icon: "gamecontroller.fill",
+            tint: ChatMePalette.aquaMint,
+            title: "Cenelis Games Hub",
+            creator: "Cenelis SA",
+            role: "Profil joueur, progression et univers LisLife",
+            detailedInfo: nil,
+            articleUrlString: nil,
+            articleButtonTitle: nil
         )
     ]
 
@@ -941,33 +1006,106 @@ public struct ChatMeCreditsView: View {
                         Text("Viple ChatMe")
                             .font(.system(size: 24, weight: .black, design: .rounded))
 
-                        Text("Conçu avec soin par les équipes Viple & Cenelis.")
+                        Text("Créé par Cenelis SA")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+
+                        Text("Technologies et services intégrés à l'application.")
                             .font(.system(size: 13.5))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
                     .padding(.top, 12)
 
-                    VStack(spacing: 10) {
+                    VStack(spacing: 12) {
                         ForEach(items) { item in
-                            HStack(spacing: 14) {
-                                Image(systemName: item.icon)
-                                    .font(.system(size: 19, weight: .bold))
-                                    .foregroundStyle(item.tint)
-                                    .frame(width: 44, height: 44)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                            .fill(item.tint.opacity(0.14))
-                                    )
+                            VStack(alignment: .leading, spacing: 11) {
+                                HStack(alignment: .top, spacing: 14) {
+                                    Image(systemName: item.icon)
+                                        .font(.system(size: 19, weight: .bold))
+                                        .foregroundStyle(item.tint)
+                                        .frame(width: 44, height: 44)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                                .fill(item.tint.opacity(0.14))
+                                        )
 
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.title)
-                                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                                    Text(item.role)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 7) {
+                                            Text(item.title)
+                                                .font(.system(size: 16, weight: .bold, design: .rounded))
+
+                                            Text(item.creator)
+                                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 3)
+                                                .background(Capsule().fill(item.tint.opacity(0.14)))
+                                                .foregroundStyle(item.tint)
+                                        }
+
+                                        Text("Créateur : \(item.creator)")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(.secondary)
+
+                                        Text(item.role)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    Spacer()
+
+                                    if item.detailedInfo != nil {
+                                        Button {
+                                            showingMailRteInfoSheet = true
+                                        } label: {
+                                            Image(systemName: "info.circle.fill")
+                                                .font(.system(size: 20))
+                                                .foregroundStyle(item.tint)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Informations sur \(item.title)")
+                                    }
                                 }
-                                Spacer()
+
+                                if let info = item.detailedInfo {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text(info)
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                            .fixedSize(horizontal: false, vertical: true)
+
+                                        if let urlStr = item.articleUrlString,
+                                           let url = URL(string: urlStr),
+                                           let btnLabel = item.articleButtonTitle {
+                                            Button {
+                                                openURL(url)
+                                            } label: {
+                                                HStack(spacing: 6) {
+                                                    Image(systemName: "newspaper.fill")
+                                                        .font(.system(size: 12.5, weight: .bold))
+                                                    Text(btnLabel)
+                                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                                    Spacer()
+                                                    Image(systemName: "arrow.up.right")
+                                                        .font(.system(size: 11.5, weight: .bold))
+                                                }
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 9)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .fill(item.tint.opacity(0.14))
+                                                )
+                                                .foregroundStyle(item.tint)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(12)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(ChatMePalette.subtleFill(for: colorScheme))
+                                    )
+                                }
                             }
                             .padding(14)
                             .background(
@@ -977,7 +1115,7 @@ public struct ChatMeCreditsView: View {
                         }
                     }
 
-                    Text("© 2026 Viple Network · Tous droits réservés")
+                    Text("© 2026 Cenelis SA · Viple Network")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .padding(.top, 6)
@@ -987,6 +1125,62 @@ public struct ChatMeCreditsView: View {
         }
         .navigationTitle("Crédits")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingMailRteInfoSheet) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "lock.shield.fill")
+                                .font(.system(size: 26, weight: .bold))
+                                .foregroundStyle(ChatMePalette.violetPulse)
+                                .frame(width: 52, height: 52)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                        .fill(ChatMePalette.violetPulse.opacity(0.15))
+                                )
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("MailRTE")
+                                    .font(.system(size: 20, weight: .black, design: .rounded))
+                                Text("Créé par Cenelis SA")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(ChatMePalette.violetPulse)
+                            }
+                        }
+
+                        Text(Self.mailRtePlainExplanation)
+                            .font(.system(size: 15))
+                            .lineSpacing(4)
+
+                        if let url = URL(string: Self.mailRteNewswireUrl) {
+                            Link(destination: url) {
+                                Label("Lire l'article complet sur Cenelis Newswire", systemImage: "safari.fill")
+                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 13)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(ChatMePalette.brandGradient)
+                                    )
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.top, 4)
+                        }
+                    }
+                    .padding(20)
+                }
+                .navigationTitle("À propos de MailRTE")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Fermer") {
+                            showingMailRteInfoSheet = false
+                        }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
     }
 }
 

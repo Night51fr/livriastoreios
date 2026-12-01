@@ -346,6 +346,31 @@ public enum ChatMeDateFormatter {
         return String(format: "%d:%02d", mins, secs)
     }
 
+    /// Retourne une mention « Vu … » UNIQUEMENT si la date provient réellement d'une activité synchronisée par l'API ; sinon `nil`.
+    public static func realSyncedLastSeenText(from isoString: String) -> String? {
+        let trimmed = isoString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let date = parseISO(trimmed) else { return nil }
+        // Ignore toute date sentinelle invalide antérieure à 2024
+        guard date.timeIntervalSince1970 > 1_704_067_200 else { return nil }
+
+        let cal = Calendar.current
+        let timeFmt = DateFormatter()
+        timeFmt.locale = Locale(identifier: "fr_FR")
+        timeFmt.dateFormat = "HH'h'mm"
+        let hm = timeFmt.string(from: date)
+
+        if cal.isDateInToday(date) {
+            return "Vu \(hm)"
+        } else if cal.isDateInYesterday(date) {
+            return "Vu hier à \(hm)"
+        } else {
+            let dayFmt = DateFormatter()
+            dayFmt.locale = Locale(identifier: "fr_FR")
+            dayFmt.dateFormat = "dd/MM"
+            return "Vu le \(dayFmt.string(from: date)) à \(hm)"
+        }
+    }
+
     public static func parseISO(_ raw: String) -> Date? {
         guard !raw.isEmpty else { return nil }
         let isoFrac = ISO8601DateFormatter()

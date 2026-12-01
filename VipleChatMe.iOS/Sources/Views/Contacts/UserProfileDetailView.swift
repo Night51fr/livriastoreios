@@ -133,6 +133,19 @@ public struct UserProfileDetailView: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
+
+                if profile.handle != "chatme" {
+                    if profile.isOnline {
+                        Text("En ligne")
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ChatMePalette.onlineGreen)
+                    } else if profile.usesChatMe,
+                              let realSeen = ChatMeDateFormatter.realSyncedLastSeenText(from: profile.lastSeenUtc) {
+                        Text(realSeen)
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
 
             // Badge d'utilisation de ChatMe demandé

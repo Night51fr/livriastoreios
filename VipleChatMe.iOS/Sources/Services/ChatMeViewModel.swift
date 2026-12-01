@@ -485,13 +485,21 @@ public final class ChatMeViewModel: ObservableObject {
             }
             guard let decoded = try? decoder.decode(PresencePayload.self, from: frame.rawDataJSON) else { return }
             for i in contacts.indices where contacts[i].id == decoded.userId {
-                contacts[i].isOnline = decoded.online
-                contacts[i].lastSeenUtc = decoded.lastSeenUtc
+                contacts[i].usesChatMe = true
+                if contacts[i].onlineVisible {
+                    contacts[i].isOnline = decoded.online
+                    contacts[i].lastSeenUtc = decoded.lastSeenUtc
+                } else {
+                    contacts[i].isOnline = false
+                    contacts[i].lastSeenUtc = ""
+                }
             }
             for i in conversations.indices where conversations[i].peer?.id == decoded.userId {
-                conversations[i].isOnline = decoded.online
-                conversations[i].peer?.isOnline = decoded.online
-                conversations[i].peer?.lastSeenUtc = decoded.lastSeenUtc
+                conversations[i].peer?.usesChatMe = true
+                let visible = conversations[i].peer?.onlineVisible ?? true
+                conversations[i].isOnline = visible ? decoded.online : false
+                conversations[i].peer?.isOnline = visible ? decoded.online : false
+                conversations[i].peer?.lastSeenUtc = visible ? decoded.lastSeenUtc : ""
             }
 
         case "location.updated":
