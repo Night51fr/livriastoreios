@@ -5,7 +5,7 @@ import AuthenticationServices
 import UIKit
 #endif
 
-// MARK: - Client Réseau REST + Multipart + WebSocket Temps Réel + OIDC Viple Live ID (`ChatMeAPIClient.swift` • Swift 6)
+// MARK: - Client Réseau REST + Multipart + WebSocket Temps Réel + Viple ID (`ChatMeAPIClient.swift` • Swift 6)
 
 public struct ChatMeRealtimeFrame: Sendable {
     public let type: String
@@ -19,10 +19,11 @@ public final class ChatMeAPIClient {
     public let baseOrigin = "https://chatme.viplenetwork.com"
     public let baseAPI = "https://chatme.viplenetwork.com/api/mobile/v1"
     public let wsBaseURL = "wss://chatme.viplenetwork.com/ws/chatme"
-    public let vipleOIDCAuthorizeURL = "https://identity-v2.viple.digital/connect/authorize"
+    public let visioRelayBaseURL = "wss://chatme.viplenetwork.com/ws/visio"
+    public let vipleOIDCAuthorizeURL = "https://idv3.viplenetwork.com/connect/authorize"
     public let livriaBaseAPI = "https://livria.store/api/mobile/v1"
 
-    private let session: URLSession
+    public let session: URLSession
     private let decoder: JSONDecoder
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveLoopTask: Task<Void, Never>?
@@ -59,8 +60,8 @@ public final class ChatMeAPIClient {
 
     public init() {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 22
-        cfg.timeoutIntervalForResource = 45
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 90
         self.session = URLSession(configuration: cfg)
         self.decoder = JSONDecoder()
     }
@@ -175,7 +176,7 @@ public final class ChatMeAPIClient {
         return data
     }
 
-    // MARK: - Upload Multipart (Photos, Vidéos, Vocaux .m4a & Avatar)
+    // MARK: - Upload Multipart (Photos, Vidéos, GIFs, Vocaux .m4a & Avatar)
 
     public func uploadMediaMultipart(
         endpointPath: String = "/media/upload",
@@ -243,26 +244,35 @@ public final class ChatMeAPIClient {
         return try decoder.decode(ChatMeAuthResponse.self, from: data)
     }
 
-    // MARK: - Connexion OIDC Viple Live ID via `ASWebAuthenticationSession` (PKCE S256)
+    // MARK: - Connexion & Autorisation Certifiée ChatMe sur `idv3.viplenetwork.com`
 
-    public func signInWithVipleLiveIDOIDC() async throws -> ChatMeAuthResponse {
+    public func signInWithVipleLiveIDOIDC(
+        handoffTicket: String? = nil,
+        authorizeEndpointOverride: String? = nil
+    ) async throws -> ChatMeAuthResponse {
         let codeVerifier = Self.generatePKCEVerifier()
         let codeChallenge = Self.computePKCEChallengeS256(for: codeVerifier)
         let state = UUID().uuidString.lowercased()
         let redirectURI = "viplechatme://oauth/callback"
 
-        guard var comps = URLComponents(string: vipleOIDCAuthorizeURL) else {
+        let targetAuthURL = authorizeEndpointOverride ?? vipleOIDCAuthorizeURL
+        guard var comps = URLComponents(string: targetAuthURL) else {
             throw URLError(.badURL)
         }
-        comps.queryItems = [
+        var items: [URLQueryItem] = [
             URLQueryItem(name: "client_id", value: "viplechatme-ios"),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "scope", value: "openid profile email livria"),
             URLQueryItem(name: "code_challenge", value: codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
-            URLQueryItem(name: "state", value: state)
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "stay_idv3", value: "1")
         ]
+        if let handoffTicket, !handoffTicket.isEmpty {
+            items.append(URLQueryItem(name: "handoff_ticket", value: handoffTicket))
+        }
+        comps.queryItems = items
         guard let authURL = comps.url else {
             throw URLError(.badURL)
         }
@@ -287,11 +297,20 @@ public final class ChatMeAPIClient {
         }
         self.activeOIDCSession = nil
 
-        guard let cbComps = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false),
-              let code = cbComps.queryItems?.first(where: { $0.name == "code" })?.value,
+        guard let cbComps = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false) else {
+            throw URLError(.badServerResponse)
+        }
+        if let errName = cbComps.queryItems?.first(where: { $0.name == "error" })?.value {
+            if errName == "access_denied" {
+                throw NSError(domain: "VipleChatMeAuth", code: 403, userInfo: [
+                    NSLocalizedDescriptionKey: "Vous avez refusé l'accès aux informations de votre compte Viple ID."
+                ])
+            }
+        }
+        guard let code = cbComps.queryItems?.first(where: { $0.name == "code" })?.value,
               !code.isEmpty else {
-            throw NSError(domain: "VipleChatMeOIDC", code: 400, userInfo: [
-                NSLocalizedDescriptionKey: "Code d'autorisation Viple Live ID manquant."
+            throw NSError(domain: "VipleChatMeAuth", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Autorisation Viple ID interrompue."
             ])
         }
 
@@ -326,7 +345,7 @@ public final class ChatMeAPIClient {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    // MARK: - SSO Inter-Applications (`group.com.viplenetwork.shared` + Découverte Serveur)
+    // MARK: - Découverte Session Viple sur l'iPhone
 
     public func discoverCrossAppAccount() async -> ChatMeCrossAppAccount? {
         for suiteName in [ChatMeDeviceIdentity.sharedSuiteName, ChatMeDeviceIdentity.secondaryLivriaSuiteName] {
@@ -345,7 +364,7 @@ public final class ChatMeAPIClient {
                         displayName: activeEmail.split(separator: "@").first.map(String.init) ?? activeEmail,
                         cid: suite.string(forKey: "viple.shared.activeCid") ?? "",
                         avatarUrl: "",
-                        sourceApp: "Écosystème Viple",
+                        sourceApp: "Viple ID",
                         vipleToken: ssoTok
                     )
                 }
@@ -473,12 +492,10 @@ public final class ChatMeAPIClient {
             if let m = obj["message"] as? String, !m.isEmpty { return m }
         }
         return status >= 500
-            ? "Le serveur Viple ChatMe est momentanément indisponible (\(status))."
-            : "Requête refusée (\(status))."
+            ? "Le service ChatMe est momentanément indisponible (\(status))."
+            : "Action impossible (\(status))."
     }
 }
-
-// MARK: - Anchor OIDC Strict Swift 6
 
 private final class ChatMeOIDCPresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
     @MainActor

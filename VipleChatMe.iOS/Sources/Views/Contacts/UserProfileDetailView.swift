@@ -1,0 +1,777 @@
+import SwiftUI
+
+// MARK: - Fiche Profil Complète Viple ID + ChatMe + Hub Gaming + Livria Social (`UserProfileDetailView.swift` • Swift 6)
+
+public struct UserProfileDetailView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    public let initialUser: ChatMeUser
+    @State private var profile: ChatMeUser
+    @State private var isLoadingFullProfile: Bool = true
+    @State private var showingRemoveConfirm: Bool = false
+    @State private var showingBlockConfirm: Bool = false
+    @State private var showingReportSheet: Bool = false
+
+    public init(initialUser: ChatMeUser) {
+        self.initialUser = initialUser
+        self._profile = State(initialValue: initialUser)
+    }
+
+    private var isMe: Bool {
+        profile.id == vm.me.id
+    }
+
+    public var body: some View {
+        ZStack {
+            ChatMePalette.screenBackground(for: colorScheme)
+                .ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 16) {
+                    identityHeroCard
+
+                    if !isMe {
+                        actionButtonsRow
+                    }
+
+                    if hasPersonalizationInfo {
+                        personalizationAboutCard
+                    }
+
+                    if let book = profile.favoriteBook, !book.title.isEmpty {
+                        favoriteBookCard(book)
+                    }
+
+                    if let gaming = profile.gamerHub, gaming.hasProfile {
+                        gamerHubSectionCard(gaming)
+                    }
+
+                    if let livria = profile.livriaSocial, livria.hasProfile {
+                        livriaSocialSectionCard(livria)
+                    }
+
+                    if !isMe && profile.handle != "chatme" {
+                        moderationCard
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+            }
+        }
+        .navigationTitle(isMe ? "Mon profil" : profile.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: initialUser.id) {
+            isLoadingFullProfile = true
+            if let enriched = await vm.fetchFullUserProfile(userId: initialUser.id) {
+                profile = enriched
+            }
+            isLoadingFullProfile = false
+        }
+        .alert("Retirer de vos amis ?", isPresented: $showingRemoveConfirm) {
+            Button("Annuler", role: .cancel) {}
+            Button("Supprimer", role: .destructive) {
+                Task {
+                    await vm.removeFriend(peerUserId: profile.id)
+                    profile.relationshipStatus = "none"
+                }
+            }
+        } message: {
+            Text("\(profile.displayName) ne fera plus partie de votre liste d'amis ChatMe.")
+        }
+        .alert("Bloquer \(profile.displayName) ?", isPresented: $showingBlockConfirm) {
+            Button("Annuler", role: .cancel) {}
+            Button("Bloquer", role: .destructive) {
+                Task {
+                    await vm.blockUser(peerUserId: profile.id)
+                    profile.isBlockedByMe = true
+                    profile.relationshipStatus = "blocked"
+                }
+            }
+        } message: {
+            Text("Cette personne ne pourra plus vous envoyer de messages ni vous appeler sur ChatMe.")
+        }
+        .sheet(isPresented: $showingReportSheet) {
+            ReportUserSheet(targetUser: profile)
+                .environmentObject(vm)
+        }
+    }
+
+    // MARK: - En-tête Identité + Statut « Utilise ChatMe »
+
+    private var identityHeroCard: some View {
+        VStack(spacing: 12) {
+            ChatMeAvatarView(
+                name: profile.displayName,
+                avatarUrl: profile.avatarUrl,
+                colorHex: profile.avatarColor,
+                size: 94,
+                isOnline: profile.isOnline
+            )
+
+            VStack(spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(profile.displayName)
+                        .font(.system(size: 23, weight: .black, design: .rounded))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+
+                    if profile.isVerified {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+                }
+
+                Text("@\(profile.handle)")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(ChatMePalette.electricBlue)
+
+                if !profile.vipleMail.isEmpty {
+                    Text(profile.vipleMail)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            // Badge d'utilisation de ChatMe demandé
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: profile.usesChatMe ? "bubble.left.and.bubble.right.fill" : "person.crop.circle.badge.clock")
+                        .font(.system(size: 11.5, weight: .bold))
+                    Text(profile.usesChatMe ? "Utilise ChatMe" : "Pas encore connecté sur ChatMe")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule().fill(
+                        profile.usesChatMe
+                            ? ChatMePalette.onlineGreen.opacity(0.16)
+                            : ChatMePalette.subtleFill(for: colorScheme)
+                    )
+                )
+                .foregroundStyle(profile.usesChatMe ? ChatMePalette.onlineGreen : .secondary)
+
+                if !profile.moodText.isEmpty || !profile.noteText.isEmpty {
+                    Text(profile.noteText.isEmpty ? "\(profile.moodEmoji) \(profile.moodText)" : profile.noteText)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                }
+            }
+
+            if !profile.aboutBio.isEmpty {
+                Text(profile.aboutBio)
+                    .font(.system(size: 14))
+                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 2)
+            }
+
+            if isLoadingFullProfile {
+                ProgressView()
+                    .scaleEffect(0.85)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(20)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(ChatMePalette.cardBackground(for: colorScheme))
+        )
+    }
+
+    // MARK: - Actions Rapides (Ajouter / Supprimer / Écrire / Appeler)
+
+    private var actionButtonsRow: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                if profile.isBlockedByMe {
+                    Button {
+                        Task {
+                            await vm.unblockUser(peerUserId: profile.id)
+                            profile.isBlockedByMe = false
+                            profile.relationshipStatus = "none"
+                        }
+                    } label: {
+                        Label("Débloquer ce compte", systemImage: "hand.raised.slash.fill")
+                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(ChatMePalette.subtleFill(for: colorScheme)))
+                    }
+                } else {
+                    relationPrimaryButton
+
+                    Button {
+                        Task {
+                            if let conv = await vm.startDirectConversation(with: profile.id) {
+                                dismiss()
+                                vm.selectedTab = .chats
+                                vm.activeOpenConversationId = conv.id
+                            }
+                        }
+                    } label: {
+                        Label("Message", systemImage: "bubble.left.fill")
+                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(ChatMePalette.brandGradient))
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+
+            if !profile.isBlockedByMe {
+                HStack(spacing: 10) {
+                    Button {
+                        dismiss()
+                        Task { await vm.startCall(with: profile, isVideo: false) }
+                    } label: {
+                        Label("Appel vocal", systemImage: "phone.fill")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+
+                    Button {
+                        dismiss()
+                        Task { await vm.startCall(with: profile, isVideo: true) }
+                    } label: {
+                        Label("Appel vidéo", systemImage: "video.fill")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+                            .foregroundStyle(ChatMePalette.aquaMint)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var relationPrimaryButton: some View {
+        switch profile.relationshipStatus {
+        case "accepted":
+            Button {
+                showingRemoveConfirm = true
+            } label: {
+                Label("Retirer l'ami", systemImage: "person.badge.minus")
+                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+                    .foregroundStyle(ChatMePalette.dangerRed)
+            }
+
+        case "pending_outgoing":
+            HStack(spacing: 6) {
+                Image(systemName: "clock.fill")
+                Text("Invitation envoyée")
+            }
+            .font(.system(size: 14, weight: .bold, design: .rounded))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+            .foregroundStyle(.secondary)
+
+        case "pending_incoming":
+            Button {
+                Task {
+                    await vm.respondFriendRequest(peerUserId: profile.id, accept: true)
+                    profile.relationshipStatus = "accepted"
+                }
+            } label: {
+                Label("Accepter l'invitation", systemImage: "person.badge.shield.checkmark.fill")
+                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(ChatMePalette.onlineGreen))
+                    .foregroundStyle(.white)
+            }
+
+        default:
+            Button {
+                Task {
+                    await vm.sendFriendRequest(target: "\(profile.id)")
+                    profile.relationshipStatus = "pending_outgoing"
+                }
+            } label: {
+                Label("Ajouter en ami", systemImage: "person.badge.plus")
+                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(ChatMePalette.electricBlue.opacity(0.16)))
+                    .foregroundStyle(ChatMePalette.electricBlue)
+            }
+        }
+    }
+
+    // MARK: - Section Personnalisation Optionnelle
+
+    private var hasPersonalizationInfo: Bool {
+        !profile.hobbies.isEmpty ||
+        !profile.availability.isEmpty ||
+        !profile.joinReason.isEmpty ||
+        !profile.favoriteMusic.isEmpty
+    }
+
+    private var personalizationAboutCard: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Label("En savoir plus", systemImage: "sparkles")
+                .font(.system(size: 16, weight: .black, design: .rounded))
+                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+
+            if !profile.hobbies.isEmpty {
+                personalDetailRow(icon: "heart.fill", tint: .pink, title: "Ce que j'aime faire", value: profile.hobbies)
+            }
+            if !profile.availability.isEmpty {
+                personalDetailRow(icon: "calendar.badge.clock", tint: ChatMePalette.aquaMint, title: "Disponibilités", value: profile.availability)
+            }
+            if !profile.joinReason.isEmpty {
+                personalDetailRow(icon: "hand.wave.fill", tint: ChatMePalette.electricBlue, title: "Pourquoi je suis sur ChatMe", value: profile.joinReason)
+            }
+            if !profile.favoriteMusic.isEmpty {
+                personalDetailRow(icon: "music.note", tint: ChatMePalette.violetPulse, title: "Musique préférée", value: profile.favoriteMusic)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(ChatMePalette.cardBackground(for: colorScheme))
+        )
+    }
+
+    private func personalDetailRow(icon: String, tint: Color, title: String, value: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.14)))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+            }
+        }
+    }
+
+    private func favoriteBookCard(_ book: ChatMeLivriaBook) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Livre coup de cœur sur Livria", systemImage: "book.closed.fill")
+                .font(.system(size: 15, weight: .black, design: .rounded))
+                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+
+            HStack(spacing: 13) {
+                livriaCoverImage(urlStr: book.coverUrl, width: 52, height: 76)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(book.title)
+                        .font(.system(size: 15.5, weight: .bold))
+                        .lineLimit(2)
+                    Text(book.author)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                    if !book.genre.isEmpty {
+                        Text(book.genre)
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.14)))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+                }
+                Spacer()
+                if !book.url.isEmpty, let targetURL = URL(string: book.url) {
+                    Button {
+                        openURL(targetURL)
+                    } label: {
+                        Image(systemName: "arrow.up.right.square.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(ChatMePalette.cardBackground(for: colorScheme))
+        )
+    }
+
+    // MARK: - Section Gaming (`Hub` & `Hub-RP` — Avatar strictement celui du Hub ou photo de profil !)
+
+    private func gamerHubSectionCard(_ gaming: ChatMeGamerHubProfile) -> some View {
+        let hubAvatarToDisplay = gaming.avatarUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? profile.avatarUrl
+            : gaming.avatarUrl
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Profil Gaming", systemImage: "gamecontroller.fill")
+                    .font(.system(size: 16, weight: .black, design: .rounded))
+                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                Spacer()
+                if gaming.isOnlineInGame {
+                    Text("En jeu")
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(ChatMePalette.onlineGreen.opacity(0.18)))
+                        .foregroundStyle(ChatMePalette.onlineGreen)
+                }
+            }
+
+            HStack(spacing: 13) {
+                ChatMeAvatarView(
+                    name: gaming.displayName.isEmpty ? profile.displayName : gaming.displayName,
+                    avatarUrl: hubAvatarToDisplay,
+                    colorHex: gaming.bannerColor,
+                    size: 54,
+                    isOnline: gaming.isOnlineInGame
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(gaming.displayName.isEmpty ? profile.displayName : gaming.displayName)
+                        .font(.system(size: 16, weight: .bold))
+                    Text("@\(gaming.gamerHandle) · Niveau \(gaming.level) (\(gaming.xp) XP)")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(ChatMePalette.aquaMint)
+                    if !gaming.statusText.isEmpty {
+                        Text(gaming.statusText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+            }
+
+            if gaming.ownsLisLife || !gaming.dlcs.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if gaming.ownsLisLife {
+                            Label("LisLife", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                                .foregroundStyle(ChatMePalette.electricBlue)
+                        }
+                        ForEach(gaming.dlcs, id: \.self) { dlc in
+                            Text(dlc)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                        }
+                    }
+                }
+            }
+
+            if let rp = gaming.rpCharacter, !rp.characterName.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Personnage LisLife RP")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if !rp.jobLabel.isEmpty {
+                            Text(rp.jobGrade.isEmpty ? rp.jobLabel : "\(rp.jobLabel) · \(rp.jobGrade)")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(ChatMePalette.violetPulse)
+                        }
+                    }
+
+                    Text("\(rp.characterName) (\(rp.age) ans)")
+                        .font(.system(size: 14.5, weight: .bold))
+
+                    if !rp.playstyle.isEmpty || !rp.likesToDo.isEmpty {
+                        Text([rp.playstyle, rp.likesToDo].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(ChatMePalette.subtleFill(for: colorScheme))
+                )
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(ChatMePalette.cardBackground(for: colorScheme))
+        )
+    }
+
+    // MARK: - Section Livria Social (Stats Gamification, Listes Publiées & Bibliothèque)
+
+    private func livriaSocialSectionCard(_ livria: ChatMeLivriaSocialProfile) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                Label("Livria Social", systemImage: "books.vertical.fill")
+                    .font(.system(size: 16, weight: .black, design: .rounded))
+                Spacer()
+                if livria.isLivriaPlus {
+                    Text("Livria+")
+                        .font(.system(size: 11.5, weight: .black, design: .rounded))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(ChatMePalette.starAmber.opacity(0.2)))
+                        .foregroundStyle(ChatMePalette.starAmber)
+                }
+            }
+
+            HStack(spacing: 8) {
+                statPill(value: "Niv. \(livria.level)", label: "\(livria.xp) XP")
+                statPill(value: "\(livria.streakDays) j", label: "Série lecture")
+                statPill(value: "\(livria.loyaltyPoints)", label: "Points")
+                statPill(value: "\(livria.libraryBooks.count)", label: "Livres")
+            }
+
+            if !livria.badges.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Badges débloqués")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(livria.badges) { badge in
+                                HStack(spacing: 5) {
+                                    Text(badge.icon.isEmpty ? "🏅" : badge.icon)
+                                    Text(badge.name)
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !livria.publishedLists.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Listes publiées (\(livria.publishedLists.count))")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+
+                    ForEach(livria.publishedLists) { list in
+                        HStack(spacing: 10) {
+                            Text(list.emoji)
+                                .font(.system(size: 22))
+                                .frame(width: 38, height: 38)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(ChatMePalette.subtleFill(for: colorScheme)))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(list.title)
+                                    .font(.system(size: 14, weight: .bold))
+                                    .lineLimit(1)
+                                Text("\(list.booksCount) livre(s) · \(list.viewsCount) lecture(s)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(ChatMePalette.subtleFill(for: colorScheme)))
+                    }
+                }
+            }
+
+            if !livria.libraryBooks.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("En bibliothèque")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(livria.libraryBooks) { book in
+                                VStack(alignment: .leading, spacing: 5) {
+                                    livriaCoverImage(urlStr: book.coverUrl, width: 78, height: 112)
+                                    Text(book.title)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .lineLimit(1)
+                                    Text(book.statusLabel.isEmpty ? book.author : book.statusLabel)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(width: 82)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(ChatMePalette.cardBackground(for: colorScheme))
+        )
+    }
+
+    private func statPill(value: String, label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 14.5, weight: .black, design: .rounded))
+                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(ChatMePalette.subtleFill(for: colorScheme)))
+    }
+
+    private func livriaCoverImage(urlStr: String, width: CGFloat, height: CGFloat) -> some View {
+        Group {
+            if let url = URL(string: urlStr), !urlStr.isEmpty {
+                AsyncImage(url: url) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable().scaledToFill()
+                    } else {
+                        bookFallbackRect
+                    }
+                }
+            } else {
+                bookFallbackRect
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var bookFallbackRect: some View {
+        ZStack {
+            ChatMePalette.brandGradient
+            Image(systemName: "book.fill")
+                .foregroundStyle(.white.opacity(0.9))
+        }
+    }
+
+    // MARK: - Blocage & Signalement
+
+    private var moderationCard: some View {
+        VStack(spacing: 10) {
+            if !profile.isBlockedByMe {
+                Button(role: .destructive) {
+                    showingBlockConfirm = true
+                } label: {
+                    HStack {
+                        Image(systemName: "hand.raised.fill")
+                        Text("Bloquer \(profile.displayName)")
+                        Spacer()
+                    }
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+                }
+            }
+
+            Button(role: .destructive) {
+                showingReportSheet = true
+            } label: {
+                HStack {
+                    Image(systemName: "exclamationmark.bubble.fill")
+                    Text("Signaler ce profil")
+                    Spacer()
+                }
+                .font(.system(size: 14.5, weight: .semibold))
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+            }
+        }
+    }
+}
+
+public struct ReportUserSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    public let targetUser: ChatMeUser
+    public var conversationId: Int? = nil
+
+    @State private var selectedReason: String = "Comportement inapproprié"
+    @State private var details: String = ""
+    @State private var alsoBlock: Bool = false
+
+    private let reasons = [
+        "Comportement inapproprié",
+        "messages indésirables ou spam",
+        "Usurpation d'identité",
+        "Harcèlement",
+        "Autre motif"
+    ]
+
+    public init(targetUser: ChatMeUser, conversationId: Int? = nil) {
+        self.targetUser = targetUser
+        self.conversationId = conversationId
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                Section("Motif du signalement") {
+                    Picker("Motif", selection: $selectedReason) {
+                        ForEach(reasons, id: \.self) { r in
+                            Text(r).tag(r)
+                        }
+                    }
+                }
+
+                Section("Précisions (optionnel)") {
+                    TextField("Expliquez brièvement la situation…", text: $details, axis: .vertical)
+                        .lineLimit(3...6)
+                }
+
+                Section {
+                    Toggle("Bloquer également \(targetUser.displayName)", isOn: $alsoBlock)
+                }
+            }
+            .navigationTitle("Signaler")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Envoyer") {
+                        Task {
+                            await vm.reportUser(
+                                peerUserId: targetUser.id,
+                                reason: selectedReason,
+                                details: details,
+                                conversationId: conversationId
+                            )
+                            if alsoBlock {
+                                await vm.blockUser(peerUserId: targetUser.id, reason: selectedReason)
+                            }
+                            dismiss()
+                        }
+                    }
+                    .fontWeight(.bold)
+                }
+            }
+        }
+    }
+}

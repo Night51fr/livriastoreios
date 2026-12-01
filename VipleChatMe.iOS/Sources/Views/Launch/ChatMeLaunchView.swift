@@ -44,7 +44,7 @@ public struct ChatMeLaunchView: View {
                         .font(.system(size: 30, weight: .black, design: .rounded))
                         .foregroundStyle(.white)
 
-                    Text(" propulsé par Viple Live ID")
+                    Text("Propulsé par Viple ID")
                         .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(ChatMePalette.aquaMint)
                 }

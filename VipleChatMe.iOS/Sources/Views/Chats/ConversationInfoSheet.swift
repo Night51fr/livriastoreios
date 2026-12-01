@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Fiche Infos Discussion, Thèmes Dégradés & Gestion Groupe (`ConversationInfoSheet.swift` • Swift 6)
+// MARK: - Fiche Infos Discussion, Cenelis MailRTE, Thèmes & Groupe (`ConversationInfoSheet.swift` • Swift 6)
 
 public struct ConversationInfoSheet: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -9,6 +9,7 @@ public struct ConversationInfoSheet: View {
     public let conversation: ChatMeConversation
     @State private var selectedThemeId: String = "viple_cobalt"
     @State private var disappearingSeconds: Int = 0
+    @State private var mailRteEnabled: Bool = false
 
     public init(conversation: ChatMeConversation) {
         self.conversation = conversation
@@ -20,7 +21,7 @@ public struct ConversationInfoSheet: View {
 
     private var sharedPhotos: [ChatMeMessage] {
         (vm.messagesByConversation[conversation.id] ?? []).filter {
-            ($0.kind == "image" || $0.kind == "gif") && !$0.deletedForEveryone && !$0.mediaUrl.isEmpty
+            (["image", "gif", "video"].contains($0.kind)) && !$0.deletedForEveryone && !$0.mediaUrl.isEmpty
         }
     }
 
@@ -68,6 +69,23 @@ public struct ConversationInfoSheet: View {
                                     dismiss()
                                     Task { await vm.startCall(with: peer, isVideo: true) }
                                 }
+                                NavigationLink {
+                                    UserProfileDetailView(initialUser: peer)
+                                        .environmentObject(vm)
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Image(systemName: "person.crop.circle.fill")
+                                            .font(.system(size: 17, weight: .bold))
+                                            .foregroundStyle(ChatMePalette.electricBlue)
+                                            .frame(width: 44, height: 44)
+                                            .background(Circle().fill(ChatMePalette.electricBlue.opacity(0.14)))
+                                        Text("Profil")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundStyle(.primary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+
                                 quickHeaderCircle(
                                     icon: currentConv.isMuted ? "bell.fill" : "bell.slash.fill",
                                     label: currentConv.isMuted ? "Son actif" : "Sourdine"
@@ -82,7 +100,31 @@ public struct ConversationInfoSheet: View {
                     .padding(.vertical, 10)
                 }
 
-                Section("Thème de la discussion (Messenger)") {
+                Section {
+                    Toggle(isOn: $mailRteEnabled) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label("Chiffrer avec Cenelis MailRTE", systemImage: "lock.shield.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text("Scelle les nouveaux messages de ce canal dans des conteneurs .mrte signés.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(ChatMePalette.aquaMint)
+                    .onChange(of: mailRteEnabled) { _, val in
+                        guard val != currentConv.mailRteEnabled else { return }
+                        Task {
+                            await vm.updateConversationSettings(
+                                conversationId: currentConv.id,
+                                mailRteEnabled: val
+                            )
+                        }
+                    }
+                } header: {
+                    Text("Chiffrement Cenelis MailRTE")
+                }
+
+                Section("Couleurs de la discussion") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 12)], spacing: 12) {
                         ForEach(vm.themes) { theme in
                             Button {
@@ -120,13 +162,14 @@ public struct ConversationInfoSheet: View {
                     }
                 }
 
-                Section("Confidentialité & Messages éphémères") {
-                    Picker("Messages éphémères", selection: $disappearingSeconds) {
+                Section("Messages éphémères") {
+                    Picker("Disparition automatique", selection: $disappearingSeconds) {
                         Text("Désactivés").tag(0)
                         Text("24 heures").tag(86_400)
                         Text("7 jours").tag(604_800)
                     }
                     .onChange(of: disappearingSeconds) { _, val in
+                        guard val != currentConv.disappearingSeconds else { return }
                         Task {
                             await vm.updateConversationSettings(
                                 conversationId: currentConv.id,
@@ -137,7 +180,7 @@ public struct ConversationInfoSheet: View {
                 }
 
                 if !sharedPhotos.isEmpty {
-                    Section("Photos & Médias partagés (\(sharedPhotos.count))") {
+                    Section("Médias récents (\(sharedPhotos.count))") {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(sharedPhotos) { item in
@@ -160,31 +203,36 @@ public struct ConversationInfoSheet: View {
                 }
 
                 if currentConv.isGroup {
-                    Section("Membres du groupe (\(currentConv.members.count))") {
+                    Section("Participants (\(currentConv.members.count))") {
                         ForEach(currentConv.members) { member in
-                            HStack(spacing: 12) {
-                                ChatMeAvatarView(
-                                    name: member.displayName,
-                                    avatarUrl: member.avatarUrl,
-                                    colorHex: member.avatarColor,
-                                    size: 40,
-                                    isOnline: member.isOnline
-                                )
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(member.displayName)
-                                        .font(.system(size: 15, weight: .semibold))
-                                    Text("@\(member.handle)")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if member.id == currentConv.createdById {
-                                    Text("Admin")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
-                                        .foregroundStyle(ChatMePalette.electricBlue)
+                            NavigationLink {
+                                UserProfileDetailView(initialUser: member)
+                                    .environmentObject(vm)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ChatMeAvatarView(
+                                        name: member.displayName,
+                                        avatarUrl: member.avatarUrl,
+                                        colorHex: member.avatarColor,
+                                        size: 40,
+                                        isOnline: member.isOnline
+                                    )
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(member.displayName)
+                                            .font(.system(size: 15, weight: .semibold))
+                                        Text("@\(member.handle)")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if member.id == currentConv.createdById {
+                                        Text("Créateur")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                                            .foregroundStyle(ChatMePalette.electricBlue)
+                                    }
                                 }
                             }
                         }
@@ -195,7 +243,7 @@ public struct ConversationInfoSheet: View {
                                 dismiss()
                             }
                         } label: {
-                            Label("Quitter ce groupe", systemImage: "rectangle.portrait.and.arrow.right")
+                            Label(currentConv.isChannel ? "Quitter ce canal" : "Quitter ce groupe", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                     }
                 }
@@ -205,6 +253,7 @@ public struct ConversationInfoSheet: View {
             .onAppear {
                 selectedThemeId = currentConv.themeId
                 disappearingSeconds = currentConv.disappearingSeconds
+                mailRteEnabled = currentConv.mailRteEnabled
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

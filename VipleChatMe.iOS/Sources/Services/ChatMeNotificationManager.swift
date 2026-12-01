@@ -6,7 +6,7 @@ import UIKit
 import BackgroundTasks
 #endif
 
-// MARK: - Notifications Push APNs & BGAppRefreshTask Strict Swift 6 (`ChatMeNotificationManager.swift`)
+// MARK: - Notifications Push APNs & Synchronisation Arrière-Plan (`ChatMeNotificationManager.swift` • Swift 6)
 
 #if canImport(UIKit)
 private final class ChatMeBGRefreshBox: @unchecked Sendable {
@@ -27,6 +27,7 @@ public enum ChatMeBackgroundScheduler {
             scheduleNextRefresh()
 
             let workTask = Task { @MainActor in
+                await ChatMeNotificationManager.shared.syncMissedNotificationsInBackground()
                 await ChatMeViewModel.shared.refreshBootstrapSilently()
                 boxed.task.setTaskCompleted(success: true)
             }
@@ -39,7 +40,7 @@ public enum ChatMeBackgroundScheduler {
 
     nonisolated public static func scheduleNextRefresh() {
         let req = BGAppRefreshTaskRequest(identifier: refreshTaskId)
-        req.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        req.earliestBeginDate = Date(timeIntervalSinceNow: 10 * 60)
         try? BGTaskScheduler.shared.submit(req)
     }
 }
@@ -52,6 +53,8 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
     @Published public private(set) var authorizationGranted: Bool = false
     @Published public private(set) var apnsHexToken: String = ""
     @Published public var pendingConversationDeepLinkId: Int? = nil
+
+    private static let lastSeenNotifIdKey = "viple.chatme.notif.lastMessageId.v1"
 
     public override init() {
         super.init()
@@ -80,6 +83,44 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
         }
     }
 
+    public func syncMissedNotificationsInBackground() async {
+        guard let token = ChatMeAPIClient.shared.bearerToken, !token.isEmpty else { return }
+        let sinceId = UserDefaults.standard.integer(forKey: Self.lastSeenNotifIdKey)
+
+        struct PendingItem: Decodable {
+            let messageId: Int
+            let conversationId: Int
+            let senderName: String
+            let preview: String
+        }
+        struct SyncResp: Decodable {
+            let ok: Bool
+            let notifications: [PendingItem]
+        }
+
+        if let res: SyncResp = try? await ChatMeAPIClient.shared.getJSON("/notifications/sync", queryItems: [
+            URLQueryItem(name: "sinceId", value: "\(sinceId)")
+        ]), res.ok, !res.notifications.isEmpty {
+            var maxId = sinceId
+            for item in res.notifications.reversed() {
+                if item.messageId > maxId { maxId = item.messageId }
+                postLocalIncomingMessageBanner(
+                    senderName: item.senderName,
+                    preview: item.preview,
+                    conversationId: item.conversationId
+                )
+            }
+            UserDefaults.standard.set(maxId, forKey: Self.lastSeenNotifIdKey)
+        }
+    }
+
+    public func noteLatestMessageId(_ messageId: Int) {
+        let cur = UserDefaults.standard.integer(forKey: Self.lastSeenNotifIdKey)
+        if messageId > cur {
+            UserDefaults.standard.set(messageId, forKey: Self.lastSeenNotifIdKey)
+        }
+    }
+
     public func postLocalIncomingMessageBanner(senderName: String, preview: String, conversationId: Int) {
         guard authorizationGranted else { return }
         let content = UNMutableNotificationContent()
@@ -98,6 +139,9 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
 
     public func clearDeliveredNotifications() {
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        #if canImport(UIKit)
+        UNUserNotificationCenter.current().setBadgeCount(0)
+        #endif
     }
 }
 
@@ -115,7 +159,8 @@ extension ChatMeNotificationManager: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let convId = response.notification.request.content.userInfo["conversationId"] as? Int
+        let info = response.notification.request.content.userInfo
+        let convId = (info["conversationId"] as? Int) ?? (info["conversationId"] as? String).flatMap(Int.init)
         if let convId {
             Task { @MainActor in
                 ChatMeNotificationManager.shared.pendingConversationDeepLinkId = convId

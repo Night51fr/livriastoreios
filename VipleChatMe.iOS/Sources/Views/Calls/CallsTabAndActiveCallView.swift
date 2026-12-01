@@ -4,7 +4,7 @@ import AVFoundation
 import UIKit
 #endif
 
-// MARK: - Onglet 3 : Historique d'Appels & Appel Audio/Vidéo Plein Écran (`CallsTabAndActiveCallView.swift` • Swift 6)
+// MARK: - Onglet 3 : Historique d'Appels & Appel Audio/Vidéo Plein Écran (Propulsé en Coulisse par Viple Visio)
 
 public struct CallsTabView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -46,7 +46,7 @@ public struct CallsTabView: View {
                                 .foregroundStyle(ChatMePalette.electricBlue)
                             Text(onlyMissed ? "Aucun appel manqué" : "Aucun appel récent")
                                 .font(.system(size: 17, weight: .bold, design: .rounded))
-                            Text("Passez des appels vocaux et vidéo HD gratuits avec vos contacts Viple ChatMe.")
+                            Text("Appelez vos amis en audio ou en vidéo en un geste.")
                                 .font(.system(size: 13.5))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -87,7 +87,7 @@ public struct CallsTabView: View {
     }
 
     private func callRow(_ record: ChatMeCallRecord) -> some View {
-        let peer = record.peer ?? ChatMeUser(displayName: "Contact Viple")
+        let peer = record.peer ?? ChatMeUser(displayName: "Contact")
         let isMissed = !record.isOutgoing && record.status == "missed"
 
         return HStack(spacing: 12) {
@@ -204,10 +204,11 @@ private struct NewCallContactPickerSheet: View {
     }
 }
 
-// MARK: - Interface Plein Écran d'Appel Audio & Vidéo (Caméra Native Strict Swift 6)
+// MARK: - Interface Native d'Appel (Connectée Invisiblement au Salon Privé Viple Visio)
 
 public struct ActiveCallFullScreenView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
+    @StateObject private var visioEngine = ChatMeVisioCallEngine()
 
     public let call: ChatMeCallRecord
     @State private var isMuted: Bool = false
@@ -219,12 +220,16 @@ public struct ActiveCallFullScreenView: View {
         self.call = call
     }
 
+    private var currentCall: ChatMeCallRecord {
+        vm.activeCall ?? call
+    }
+
     private var peer: ChatMeUser {
-        call.peer ?? call.callee ?? call.caller ?? ChatMeUser(displayName: "Contact Viple")
+        currentCall.peer ?? currentCall.callee ?? currentCall.caller ?? ChatMeUser(displayName: "Contact")
     }
 
     private var isIncomingRinging: Bool {
-        !call.isOutgoing && call.status == "ringing"
+        !currentCall.isOutgoing && currentCall.status == "ringing"
     }
 
     public var body: some View {
@@ -241,10 +246,18 @@ public struct ActiveCallFullScreenView: View {
             .ignoresSafeArea()
 
             #if canImport(UIKit)
-            if call.isVideo && isCameraEnabled {
-                CallCameraPreviewRepresentable(useFrontCamera: useFrontCamera)
-                    .ignoresSafeArea()
-                    .overlay(Color.black.opacity(0.28))
+            if currentCall.isVideo {
+                if let remoteImg = visioEngine.remoteVideoFrame {
+                    Image(uiImage: remoteImg)
+                        .resizable()
+                        .scaledToFill()
+                        .ignoresSafeArea()
+                        .overlay(Color.black.opacity(0.16))
+                } else if isCameraEnabled {
+                    VisioLocalCameraPreviewRepresentable(session: visioEngine.cameraCaptureBox.session)
+                        .ignoresSafeArea()
+                        .overlay(Color.black.opacity(0.28))
+                }
             }
             #endif
 
@@ -253,35 +266,71 @@ public struct ActiveCallFullScreenView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 11))
-                        Text("Viple ChatMe · Appel sécurisé")
+                        Text("Viple ChatMe · Appel chiffré")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                     }
                     .foregroundStyle(.white.opacity(0.78))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(Capsule().fill(Color.black.opacity(0.32)))
+
+                    Spacer()
+
+                    #if canImport(UIKit)
+                    if currentCall.isVideo && isCameraEnabled && visioEngine.remoteVideoFrame != nil {
+                        VisioLocalCameraPreviewRepresentable(session: visioEngine.cameraCaptureBox.session)
+                            .frame(width: 96, height: 136)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Color.white.opacity(0.35), lineWidth: 1.5)
+                            )
+                            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                    }
+                    #endif
                 }
+                .padding(.horizontal, 18)
                 .padding(.top, 14)
 
                 Spacer()
 
-                VStack(spacing: 14) {
-                    ChatMeAvatarView(
-                        name: peer.displayName,
-                        avatarUrl: peer.avatarUrl,
-                        colorHex: peer.avatarColor,
-                        size: 108,
-                        isOnline: true
-                    )
-                    .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
+                #if canImport(UIKit)
+                let hideCenterAvatar = currentCall.isVideo && visioEngine.remoteVideoFrame != nil
+                #else
+                let hideCenterAvatar = false
+                #endif
 
-                    Text(peer.displayName)
-                        .font(.system(size: 28, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
+                if !hideCenterAvatar {
+                    VStack(spacing: 14) {
+                        ChatMeAvatarView(
+                            name: peer.displayName,
+                            avatarUrl: peer.avatarUrl,
+                            colorHex: peer.avatarColor,
+                            size: 108,
+                            isOnline: true
+                        )
+                        .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
 
-                    Text(callStatusText)
-                        .font(.system(size: 15.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(ChatMePalette.aquaMint)
+                        Text(peer.displayName)
+                            .font(.system(size: 28, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+
+                        Text(callStatusText)
+                            .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ChatMePalette.aquaMint)
+                    }
+                } else {
+                    VStack(spacing: 4) {
+                        Text(peer.displayName)
+                            .font(.system(size: 19, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text(callStatusText)
+                            .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(ChatMePalette.aquaMint)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.black.opacity(0.38)))
                 }
 
                 Spacer()
@@ -289,6 +338,7 @@ public struct ActiveCallFullScreenView: View {
                 if isIncomingRinging {
                     HStack(spacing: 56) {
                         Button {
+                            visioEngine.disconnect()
                             Task { await vm.endOrDeclineActiveCall(decline: true) }
                         } label: {
                             VStack(spacing: 8) {
@@ -304,11 +354,19 @@ public struct ActiveCallFullScreenView: View {
                         }
 
                         Button {
-                            configureCallAudioSession(speaker: call.isVideo)
-                            Task { await vm.answerIncomingCall() }
+                            configureCallAudioSession(speaker: currentCall.isVideo)
+                            Task {
+                                await vm.answerIncomingCall()
+                                visioEngine.connectIfNeeded(
+                                    for: currentCall,
+                                    muted: isMuted,
+                                    videoEnabled: currentCall.isVideo && isCameraEnabled,
+                                    frontCamera: useFrontCamera
+                                )
+                            }
                         } label: {
                             VStack(spacing: 8) {
-                                Image(systemName: call.isVideo ? "video.fill" : "phone.fill")
+                                Image(systemName: currentCall.isVideo ? "video.fill" : "phone.fill")
                                     .font(.system(size: 26, weight: .bold))
                                     .foregroundStyle(.white)
                                     .frame(width: 68, height: 68)
@@ -328,6 +386,11 @@ public struct ActiveCallFullScreenView: View {
                             label: "Muet"
                         ) {
                             isMuted.toggle()
+                            visioEngine.updateMediaState(
+                                muted: isMuted,
+                                videoEnabled: currentCall.isVideo && isCameraEnabled,
+                                frontCamera: useFrontCamera
+                            )
                             ChatMeHaptics.light()
                         }
 
@@ -340,13 +403,18 @@ public struct ActiveCallFullScreenView: View {
                             configureCallAudioSession(speaker: isSpeakerOn)
                         }
 
-                        if call.isVideo {
+                        if currentCall.isVideo {
                             callControlCircle(
                                 icon: isCameraEnabled ? "video.fill" : "video.slash.fill",
                                 active: !isCameraEnabled,
                                 label: "Caméra"
                             ) {
                                 isCameraEnabled.toggle()
+                                visioEngine.updateMediaState(
+                                    muted: isMuted,
+                                    videoEnabled: isCameraEnabled,
+                                    frontCamera: useFrontCamera
+                                )
                             }
 
                             callControlCircle(
@@ -355,10 +423,16 @@ public struct ActiveCallFullScreenView: View {
                                 label: "Retourner"
                             ) {
                                 useFrontCamera.toggle()
+                                visioEngine.updateMediaState(
+                                    muted: isMuted,
+                                    videoEnabled: isCameraEnabled,
+                                    frontCamera: useFrontCamera
+                                )
                             }
                         }
 
                         Button {
+                            visioEngine.disconnect()
                             Task { await vm.endOrDeclineActiveCall(decline: false) }
                         } label: {
                             VStack(spacing: 6) {
@@ -384,17 +458,43 @@ public struct ActiveCallFullScreenView: View {
             }
         }
         .onAppear {
-            isSpeakerOn = call.isVideo
+            isSpeakerOn = currentCall.isVideo
             configureCallAudioSession(speaker: isSpeakerOn)
+            if currentCall.isOutgoing || currentCall.status == "connected" {
+                visioEngine.connectIfNeeded(
+                    for: currentCall,
+                    muted: isMuted,
+                    videoEnabled: currentCall.isVideo && isCameraEnabled,
+                    frontCamera: useFrontCamera
+                )
+            }
+        }
+        .onChange(of: vm.activeCall?.status) { _, newStatus in
+            if newStatus == "connected" {
+                visioEngine.connectIfNeeded(
+                    for: currentCall,
+                    muted: isMuted,
+                    videoEnabled: currentCall.isVideo && isCameraEnabled,
+                    frontCamera: useFrontCamera
+                )
+            } else if newStatus == "ended" || newStatus == "declined" {
+                visioEngine.disconnect()
+            }
+        }
+        .onDisappear {
+            visioEngine.disconnect()
         }
     }
 
     private var callStatusText: String {
-        if call.status == "connected" {
+        if currentCall.status == "connected" {
+            if visioEngine.peerAudioMuted {
+                return "\(ChatMeDateFormatter.durationLabel(seconds: Double(vm.activeCallElapsedSeconds))) · Micro coupé"
+            }
             return ChatMeDateFormatter.durationLabel(seconds: Double(vm.activeCallElapsedSeconds))
         }
         if isIncomingRinging {
-            return call.isVideo ? "Appel vidéo Viple ChatMe entrant…" : "Appel audio Viple ChatMe entrant…"
+            return currentCall.isVideo ? "Appel vidéo entrant…" : "Appel vocal entrant…"
         }
         return "Sonnerie en cours…"
     }
@@ -423,8 +523,6 @@ public struct ActiveCallFullScreenView: View {
     }
 }
 
-// MARK: - Aperçu Caméra Appel Vidéo Strictement Conforme Swift 6
-
 #if canImport(UIKit)
 public final class CallVideoPreviewUIView: UIView {
     public override class var layerClass: AnyClass {
@@ -436,71 +534,21 @@ public final class CallVideoPreviewUIView: UIView {
     }
 }
 
-private final class CallCameraSessionBox: @unchecked Sendable {
-    let session = AVCaptureSession()
-    let queue = DispatchQueue(label: "com.viplenetwork.chatme.callcamera")
-    private var currentFront: Bool? = nil
-
-    func configure(front: Bool) {
-        queue.async { [weak self] in
-            guard let self else { return }
-            if self.currentFront == front && self.session.isRunning { return }
-            self.currentFront = front
-
-            self.session.beginConfiguration()
-            self.session.sessionPreset = .high
-            for inp in self.session.inputs {
-                self.session.removeInput(inp)
-            }
-            let pos: AVCaptureDevice.Position = front ? .front : .back
-            if let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos),
-               let input = try? AVCaptureDeviceInput(device: dev),
-               self.session.canAddInput(input) {
-                self.session.addInput(input)
-            }
-            self.session.commitConfiguration()
-            if !self.session.isRunning {
-                self.session.startRunning()
-            }
-        }
-    }
-
-    func stop() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            if self.session.isRunning {
-                self.session.stopRunning()
-            }
-        }
-    }
-}
-
-private struct CallCameraPreviewRepresentable: UIViewRepresentable {
-    var useFrontCamera: Bool
-
-    final class Coordinator {
-        let box = CallCameraSessionBox()
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
+private struct VisioLocalCameraPreviewRepresentable: UIViewRepresentable {
+    let session: AVCaptureSession
 
     func makeUIView(context: Context) -> CallVideoPreviewUIView {
         let view = CallVideoPreviewUIView()
         view.backgroundColor = .black
         view.previewLayer.videoGravity = .resizeAspectFill
-        view.previewLayer.session = context.coordinator.box.session
-        context.coordinator.box.configure(front: useFrontCamera)
+        view.previewLayer.session = session
         return view
     }
 
     func updateUIView(_ uiView: CallVideoPreviewUIView, context: Context) {
-        context.coordinator.box.configure(front: useFrontCamera)
-    }
-
-    static func dismantleUIView(_ uiView: CallVideoPreviewUIView, coordinator: Coordinator) {
-        coordinator.box.stop()
+        if uiView.previewLayer.session !== session {
+            uiView.previewLayer.session = session
+        }
     }
 }
 #endif

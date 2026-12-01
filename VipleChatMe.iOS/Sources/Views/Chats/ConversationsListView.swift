@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 #endif
 
-// MARK: - Onglet 1 : Liste des Discussions, Notes Messenger & Stories (`ConversationsListView.swift` • Swift 6)
+// MARK: - Onglet 1 : Liste des Discussions, Canaux MailRTE, Notes & Stories (`ConversationsListView.swift` • Swift 6)
 
 public struct ConversationsListView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -14,6 +14,7 @@ public struct ConversationsListView: View {
     @State private var showingNewDirectSheet: Bool = false
     @State private var showingNewGroupSheet: Bool = false
     @State private var showingNoteComposer: Bool = false
+    @State private var showingStoriesHub: Bool = false
     @State private var selectedStoryGroup: ChatMeStoryGroup? = nil
 
     public init() {}
@@ -142,6 +143,13 @@ public struct ConversationsListView: View {
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
+                        showingStoriesHub = true
+                    } label: {
+                        Image(systemName: "circle.dashed.inset.filled")
+                            .font(.system(size: 16, weight: .bold))
+                    }
+
+                    Button {
                         showingNewGroupSheet = true
                     } label: {
                         Image(systemName: "person.3.fill")
@@ -158,6 +166,10 @@ public struct ConversationsListView: View {
             }
             .navigationDestination(for: Int.self) { convId in
                 ChatThreadView(conversationId: convId)
+            }
+            .sheet(isPresented: $showingStoriesHub) {
+                StoriesAndNotesView()
+                    .environmentObject(vm)
             }
             .sheet(isPresented: $showingNewDirectSheet) {
                 NewDirectConversationSheet { openedConv in
@@ -190,12 +202,11 @@ public struct ConversationsListView: View {
         }
     }
 
-    // MARK: - Bandeau Horizontal Notes Bulles & Stories Actives
+    // MARK: - Bandeau Horizontal Notes & Stories
 
     private var storiesAndNotesStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
-                // Ma Note / Ma Story
                 Button {
                     showingNoteComposer = true
                 } label: {
@@ -230,7 +241,6 @@ public struct ConversationsListView: View {
                 }
                 .buttonStyle(.plain)
 
-                // Stories actives
                 ForEach(vm.stories.filter { $0.author.id != vm.me.id }) { group in
                     Button {
                         selectedStoryGroup = group
@@ -271,7 +281,6 @@ public struct ConversationsListView: View {
                     .buttonStyle(.plain)
                 }
 
-                // Contacts en ligne rapides (sans story)
                 let storyAuthorIds = Set(vm.stories.map(\.author.id))
                 ForEach(vm.contacts.filter { !storyAuthorIds.contains($0.id) }) { friend in
                     Button {
@@ -320,8 +329,6 @@ public struct ConversationsListView: View {
         }
     }
 
-    // MARK: - Filtres WhatsApp / Messenger
-
     private var filterChipsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -348,8 +355,6 @@ public struct ConversationsListView: View {
         }
     }
 
-    // MARK: - Ligne de Conversation
-
     private func conversationRow(_ conv: ChatMeConversation) -> some View {
         let hasUnread = conv.unreadCount > 0
         let typingFirst = conv.typingUsers.first
@@ -370,6 +375,12 @@ public struct ConversationsListView: View {
                         .font(.system(size: 16.5, weight: hasUnread ? .bold : .semibold))
                         .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
                         .lineLimit(1)
+
+                    if conv.mailRteEnabled {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(ChatMePalette.aquaMint)
+                    }
 
                     if conv.peer?.isVerified == true {
                         Image(systemName: "checkmark.seal.fill")
@@ -436,11 +447,11 @@ public struct ConversationsListView: View {
                 .font(.system(size: 42))
                 .foregroundStyle(ChatMePalette.electricBlue.opacity(0.8))
 
-            Text("Aucune discussion dans ce filtre")
+            Text("Aucune discussion ici")
                 .font(.system(size: 17, weight: .bold, design: .rounded))
                 .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
 
-            Text("Recherchez un ami par @pseudo ou adresse @viplemail.fr pour lancer une conversation instantanée.")
+            Text("Lancez une conversation avec un ami ou créez un canal avec vos proches.")
                 .font(.system(size: 13.5))
                 .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
                 .multilineTextAlignment(.center)
@@ -461,7 +472,7 @@ public struct ConversationsListView: View {
     }
 }
 
-// MARK: - Modale Nouvelle Discussion Directe
+// MARK: - Modale Nouvelle Discussion Directe (Aperçu Profil + Statut ChatMe)
 
 public struct NewDirectConversationSheet: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -469,6 +480,7 @@ public struct NewDirectConversationSheet: View {
 
     public var onConversationReady: (ChatMeConversation) -> Void
     @State private var query: String = ""
+    @State private var encryptWithMailRte: Bool = false
 
     public init(onConversationReady: @escaping (ChatMeConversation) -> Void) {
         self.onConversationReady = onConversationReady
@@ -477,16 +489,24 @@ public struct NewDirectConversationSheet: View {
     public var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Toggle(isOn: $encryptWithMailRte) {
+                        Label("Chiffrer avec Cenelis MailRTE", systemImage: "lock.shield.fill")
+                            .font(.system(size: 14.5, weight: .semibold))
+                    }
+                    .tint(ChatMePalette.aquaMint)
+                }
+
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Section("Annuaire Viple Live ID") {
+                    Section("Comptes Viple") {
                         if vm.isSearchingDirectory {
                             HStack {
                                 ProgressView()
-                                Text("Recherche sur Viple Live ID…")
+                                Text("Recherche…")
                                     .font(.system(size: 13.5))
                             }
                         } else if vm.directoryResults.isEmpty {
-                            Text("Aucun utilisateur trouvé pour « \(query) ».")
+                            Text("Aucun compte trouvé pour « \(query) ».")
                                 .font(.system(size: 13.5))
                                 .foregroundStyle(.secondary)
                         } else {
@@ -497,7 +517,7 @@ public struct NewDirectConversationSheet: View {
                     }
                 }
 
-                Section("Vos contacts Viple ChatMe") {
+                Section("Vos amis") {
                     ForEach(vm.contacts) { friend in
                         userButtonRow(friend)
                     }
@@ -505,7 +525,7 @@ public struct NewDirectConversationSheet: View {
             }
             .navigationTitle("Nouveau message")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "@pseudo ou adresse @viplemail.fr")
+            .searchable(text: $query, prompt: "Nom, @pseudo ou adresse Viple")
             .onChange(of: query) { _, newVal in
                 Task { await vm.searchDirectory(query: newVal) }
             }
@@ -518,39 +538,42 @@ public struct NewDirectConversationSheet: View {
     }
 
     private func userButtonRow(_ user: ChatMeUser) -> some View {
-        Button {
-            Task {
-                if let conv = await vm.startDirectConversation(with: user.id) {
-                    dismiss()
-                    onConversationReady(conv)
+        HStack(spacing: 12) {
+            Button {
+                Task {
+                    if let conv = await vm.startDirectConversation(with: user.id, mailRteEnabled: encryptWithMailRte) {
+                        dismiss()
+                        onConversationReady(conv)
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    ChatMeAvatarView(
+                        name: user.displayName,
+                        avatarUrl: user.avatarUrl,
+                        colorHex: user.avatarColor,
+                        size: 44,
+                        isOnline: user.isOnline
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(user.displayName)
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Text(user.usesChatMe ? "@\(user.handle) · Utilise ChatMe" : "@\(user.handle)")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(user.usesChatMe ? ChatMePalette.onlineGreen : .secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "paperplane.fill")
+                        .foregroundStyle(ChatMePalette.electricBlue)
                 }
             }
-        } label: {
-            HStack(spacing: 12) {
-                ChatMeAvatarView(
-                    name: user.displayName,
-                    avatarUrl: user.avatarUrl,
-                    colorHex: user.avatarColor,
-                    size: 44,
-                    isOnline: user.isOnline
-                )
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(user.displayName)
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text("@\(user.handle) · \(user.vipleMail)")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "paperplane.fill")
-                    .foregroundStyle(ChatMePalette.electricBlue)
-            }
+            .buttonStyle(.plain)
         }
     }
 }
 
-// MARK: - Modale Création d'un Groupe (Messenger / WhatsApp)
+// MARK: - Modale Création d'un Groupe ou d'un Canal (avec Option Cenelis MailRTE `.mrte`)
 
 public struct NewGroupConversationSheet: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -558,8 +581,10 @@ public struct NewGroupConversationSheet: View {
 
     public var onGroupCreated: (ChatMeConversation) -> Void
 
+    @State private var kind: String = "group" // "group" | "channel"
     @State private var title: String = ""
     @State private var description: String = ""
+    @State private var mailRteEnabled: Bool = false
     @State private var selectedThemeId: String = "viple_cobalt"
     @State private var selectedMemberIds: Set<Int> = []
 
@@ -570,12 +595,33 @@ public struct NewGroupConversationSheet: View {
     public var body: some View {
         NavigationStack {
             Form {
-                Section("Identité du groupe") {
-                    TextField("Nom du groupe (ex : Famille, Projet Cenelis…)", text: $title)
+                Section {
+                    Picker("Type", selection: $kind) {
+                        Text("Groupe").tag("group")
+                        Text("Canal").tag("channel")
+                    }
+                    .pickerStyle(.segmented)
+
+                    TextField(kind == "channel" ? "Nom du canal" : "Nom du groupe", text: $title)
                     TextField("Description (optionnelle)", text: $description)
+                } header: {
+                    Text(kind == "channel" ? "Nouveau canal" : "Identité du groupe")
                 }
 
-                Section("Thème de couleur") {
+                Section {
+                    Toggle(isOn: $mailRteEnabled) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label("Chiffrer avec Cenelis MailRTE", systemImage: "lock.shield.fill")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text("Chaque message du canal sera scellé dans un conteneur .mrte.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(ChatMePalette.aquaMint)
+                }
+
+                Section("Couleurs") {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
                             ForEach(vm.themes) { preset in
@@ -603,7 +649,7 @@ public struct NewGroupConversationSheet: View {
 
                 Section("Participants (\(selectedMemberIds.count) sélectionné(s))") {
                     if vm.contacts.isEmpty {
-                        Text("Ajoutez d'abord un contact depuis l'onglet Contacts.")
+                        Text("Ajoutez d'abord un ami depuis l'onglet Contacts.")
                             .font(.system(size: 13.5))
                             .foregroundStyle(.secondary)
                     } else {
@@ -635,7 +681,7 @@ public struct NewGroupConversationSheet: View {
                     }
                 }
             }
-            .navigationTitle("Nouveau groupe")
+            .navigationTitle(kind == "channel" ? "Nouveau canal" : "Nouveau groupe")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -648,7 +694,9 @@ public struct NewGroupConversationSheet: View {
                                 title: title,
                                 description: description,
                                 themeId: selectedThemeId,
-                                memberIds: Array(selectedMemberIds)
+                                memberIds: Array(selectedMemberIds),
+                                kind: kind,
+                                mailRteEnabled: mailRteEnabled
                             ) {
                                 dismiss()
                                 onGroupCreated(created)
@@ -656,14 +704,14 @@ public struct NewGroupConversationSheet: View {
                         }
                     }
                     .fontWeight(.bold)
-                    .disabled(title.trimmingCharacters(in: .whitespaces).count < 2 || selectedMemberIds.isEmpty)
+                    .disabled(title.trimmingCharacters(in: .whitespaces).count < 2 || (kind == "group" && selectedMemberIds.isEmpty))
                 }
             }
         }
     }
 }
 
-// MARK: - Modale Note Bulle Messenger (60 caractères)
+// MARK: - Modale Note Bulle (60 caractères)
 
 public struct BubbleNoteComposerSheet: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -701,7 +749,7 @@ public struct BubbleNoteComposerSheet: View {
                 }
                 .padding(.top, 16)
 
-                TextField("Votre note visible par vos contacts (60 car. max)", text: $noteDraft)
+                TextField("Votre note visible par vos amis (60 car. max)", text: $noteDraft)
                     .padding(14)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color(UIColor.secondarySystemBackground)))
                     .onChange(of: noteDraft) { _, val in

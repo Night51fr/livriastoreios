@@ -16,11 +16,11 @@ public struct ChatMeMainTabView: View {
                 .badge(vm.totalUnreadMessages)
                 .tag(ChatMeViewModel.MainTab.chats)
 
-            StoriesAndNotesView()
+            FriendsLocationMapView()
                 .tabItem {
-                    Label("Stories", systemImage: "circle.dashed.inset.filled")
+                    Label("Carte", systemImage: "map.fill")
                 }
-                .tag(ChatMeViewModel.MainTab.stories)
+                .tag(ChatMeViewModel.MainTab.map)
 
             CallsTabView()
                 .tabItem {

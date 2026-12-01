@@ -1,10 +1,11 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
 #endif
 
-// MARK: - Fil de Discussion Temps Réel « Messenger × WhatsApp » (`ChatThreadView.swift` • Swift 6)
+// MARK: - Fil de Discussion Temps Réel « Viple ChatMe » (`ChatThreadView.swift` • Swift 6)
 
 public struct ChatThreadView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -18,15 +19,16 @@ public struct ChatThreadView: View {
     @State private var replyTarget: ChatMeMessage? = nil
     @State private var editingTarget: ChatMeMessage? = nil
     @State private var forwardingTarget: ChatMeMessage? = nil
+    @State private var mrteInspectorTarget: ChatMeMessage? = nil
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var fullScreenImageURL: URL? = nil
 
     @State private var showingInfoSheet: Bool = false
     @State private var showingPollComposer: Bool = false
     @State private var showingStickerTray: Bool = false
+    @State private var showingGifPicker: Bool = false
     @State private var showingShareContactPicker: Bool = false
-    @State private var inChatSearchQuery: String = ""
-    @State private var showingInChatSearch: Bool = false
+    @State private var showingConversationSearchSheet: Bool = false
 
     private let quickReactions = ["❤️", "😂", "😮", "😢", "😡", "👍"]
     private let quickStickers = ["🔥", "🚀", "🎉", "💎", "⚡", "🥳", "🤝", "💯", "🫶", "🌟", "🙌", "😎"]
@@ -44,10 +46,7 @@ public struct ChatThreadView: View {
     }
 
     private var messages: [ChatMeMessage] {
-        let all = vm.messagesByConversation[conversationId] ?? []
-        let q = inChatSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard showingInChatSearch, !q.isEmpty else { return all }
-        return all.filter { $0.body.lowercased().contains(q) }
+        vm.messagesByConversation[conversationId] ?? []
     }
 
     public var body: some View {
@@ -56,8 +55,8 @@ public struct ChatThreadView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                if showingInChatSearch {
-                    inChatSearchBar
+                if conversation?.mailRteEnabled == true {
+                    mailRteProtectionBanner
                 }
 
                 if let pinned = conversation?.pinnedMessage {
@@ -101,6 +100,9 @@ public struct ChatThreadView: View {
                                     },
                                     onForward: {
                                         forwardingTarget = msg
+                                    },
+                                    onInspectMrte: {
+                                        mrteInspectorTarget = msg
                                     },
                                     onTapImage: { url in
                                         fullScreenImageURL = url
@@ -165,10 +167,7 @@ public struct ChatThreadView: View {
                 }
 
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showingInChatSearch.toggle()
-                        if !showingInChatSearch { inChatSearchQuery = "" }
-                    }
+                    showingConversationSearchSheet = true
                 } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 15, weight: .semibold))
@@ -188,18 +187,7 @@ public struct ChatThreadView: View {
         .onChange(of: selectedPhotoItem) { _, newItem in
             guard let newItem else { return }
             Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self) {
-                    await vm.sendPhotoOrVideo(
-                        data: data,
-                        fileName: "photo_\(Int(Date().timeIntervalSince1970)).jpg",
-                        mimeType: "image/jpeg",
-                        caption: draftText.trimmingCharacters(in: .whitespacesAndNewlines),
-                        in: conversationId,
-                        replyToId: replyTarget?.id
-                    )
-                    draftText = ""
-                    replyTarget = nil
-                }
+                await handlePickedPhotoOrVideoItem(newItem)
                 selectedPhotoItem = nil
             }
         }
@@ -208,6 +196,17 @@ public struct ChatThreadView: View {
                 ConversationInfoSheet(conversation: conv)
                     .environmentObject(vm)
             }
+        }
+        .sheet(isPresented: $showingGifPicker) {
+            GifPickerSheet(conversationId: conversationId, replyToId: replyTarget?.id)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingConversationSearchSheet) {
+            ConversationSearchSheet(conversationId: conversationId) { selectedURL in
+                fullScreenImageURL = selectedURL
+            }
+            .environmentObject(vm)
+            .environmentObject(audio)
         }
         .sheet(isPresented: $showingPollComposer) {
             PollComposerSheet(conversationId: conversationId)
@@ -221,6 +220,9 @@ public struct ChatThreadView: View {
             ForwardMessageTargetSheet(message: msgToForward)
                 .environmentObject(vm)
         }
+        .sheet(item: $mrteInspectorTarget) { mrteMsg in
+            MrteContainerInspectorSheet(message: mrteMsg)
+        }
         .fullScreenCover(isPresented: Binding(
             get: { fullScreenImageURL != nil },
             set: { if !$0 { fullScreenImageURL = nil } }
@@ -233,7 +235,71 @@ public struct ChatThreadView: View {
         }
     }
 
-    // MARK: - Fond Thématisé
+    // MARK: - Envoi Propre Photo / GIF / Vidéo sans Erreur 500
+
+    private func handlePickedPhotoOrVideoItem(_ item: PhotosPickerItem) async {
+        let caption = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replyId = replyTarget?.id
+        let types = item.supportedContentTypes
+        let isMovie = types.contains(where: { $0.conforms(to: .movie) || $0.conforms(to: .video) })
+        let isGif = types.contains(where: { $0.conforms(to: .gif) })
+
+        if isMovie {
+            if let movie = try? await item.loadTransferable(type: ChatMeMovieFileTransferable.self),
+               let data = try? Data(contentsOf: movie.fileURL),
+               !data.isEmpty {
+                let ext = movie.fileURL.pathExtension.lowercased()
+                let mime = ext == "mov" ? "video/quicktime" : "video/mp4"
+                await vm.sendPhotoOrVideo(
+                    data: data,
+                    fileName: "video_\(Int(Date().timeIntervalSince1970)).\(ext.isEmpty ? "mp4" : ext)",
+                    mimeType: mime,
+                    explicitKind: "video",
+                    caption: caption,
+                    in: conversationId,
+                    replyToId: replyId
+                )
+                try? FileManager.default.removeItem(at: movie.fileURL)
+                draftText = ""
+                replyTarget = nil
+                return
+            }
+        }
+
+        if let rawData = try? await item.loadTransferable(type: Data.self), !rawData.isEmpty {
+            let hasGifHeader = rawData.count >= 4 && String(data: rawData.prefix(3), encoding: .ascii) == "GIF"
+            if isGif || hasGifHeader {
+                await vm.sendPhotoOrVideo(
+                    data: rawData,
+                    fileName: "gif_\(Int(Date().timeIntervalSince1970)).gif",
+                    mimeType: "image/gif",
+                    explicitKind: "gif",
+                    caption: caption,
+                    in: conversationId,
+                    replyToId: replyId
+                )
+            } else {
+                #if canImport(UIKit)
+                let normalizedData = UIImage(data: rawData)?.jpegData(compressionQuality: 0.88) ?? rawData
+                #else
+                let normalizedData = rawData
+                #endif
+                await vm.sendPhotoOrVideo(
+                    data: normalizedData,
+                    fileName: "photo_\(Int(Date().timeIntervalSince1970)).jpg",
+                    mimeType: "image/jpeg",
+                    explicitKind: "image",
+                    caption: caption,
+                    in: conversationId,
+                    replyToId: replyId
+                )
+            }
+            draftText = ""
+            replyTarget = nil
+        }
+    }
+
+    // MARK: - Fond & Bandeau Cenelis MailRTE
 
     private var backgroundLayer: some View {
         ZStack {
@@ -246,7 +312,20 @@ public struct ChatThreadView: View {
         }
     }
 
-    // MARK: - En-tête Conversation Cliquable
+    private var mailRteProtectionBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(ChatMePalette.aquaMint)
+            Text("Chiffré avec Cenelis MailRTE · Conteneurs .mrte actifs")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(ChatMePalette.aquaMint.opacity(0.14))
+    }
 
     private var headerTitleButton: some View {
         Button {
@@ -268,6 +347,12 @@ public struct ChatThreadView: View {
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
                             .lineLimit(1)
+
+                        if conversation?.mailRteEnabled == true {
+                            Image(systemName: "lock.shield.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(ChatMePalette.aquaMint)
+                        }
 
                         if conversation?.peer?.isVerified == true {
                             Image(systemName: "checkmark.seal.fill")
@@ -298,6 +383,9 @@ public struct ChatThreadView: View {
         if let t = conv.typingUsers.first {
             return t.kind == "voice" ? "Enregistre un vocal…" : "En train d'écrire…"
         }
+        if conv.isChannel {
+            return "Canal · \(conv.members.count) membre(s)"
+        }
         if conv.isGroup {
             return "\(conv.members.count) participants · toucher pour infos"
         }
@@ -308,28 +396,6 @@ public struct ChatThreadView: View {
             return "Vu \(ChatMeDateFormatter.shortRelativeTime(from: seen))"
         }
         return "@\(conv.peer?.handle ?? "viple")"
-    }
-
-    // MARK: - Bandeau Recherche & Message Épinglé
-
-    private var inChatSearchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("Rechercher dans cette discussion…", text: $inChatSearchQuery)
-                .font(.system(size: 14))
-            if !inChatSearchQuery.isEmpty {
-                Button {
-                    inChatSearchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(ChatMePalette.cardBackground(for: colorScheme))
     }
 
     private func pinnedMessageBanner(_ pinned: ChatMePinnedMessageSummary) -> some View {
@@ -365,8 +431,6 @@ public struct ChatThreadView: View {
         .background(ChatMePalette.cardBackground(for: colorScheme).opacity(0.95))
     }
 
-    // MARK: - Tiroir Autocollants Rapides
-
     private var stickerQuickTray: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 14) {
@@ -387,7 +451,7 @@ public struct ChatThreadView: View {
         .background(ChatMePalette.cardBackground(for: colorScheme))
     }
 
-    // MARK: - Barre de Rédaction & Enregistreur Vocal Natif
+    // MARK: - Barre de Rédaction (Photos/Vidéos, GIFs, Vocaux .m4a, Sondages)
 
     private var composerContainer: some View {
         VStack(spacing: 0) {
@@ -422,7 +486,7 @@ public struct ChatThreadView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "pencil.circle.fill")
                         .foregroundStyle(.orange)
-                    Text("Modification du message : \(editMsg.body)")
+                    Text("Modification : \(editMsg.body)")
                         .font(.system(size: 12.5, weight: .semibold))
                         .lineLimit(1)
                     Spacer()
@@ -506,8 +570,14 @@ public struct ChatThreadView: View {
     }
 
     private var standardInputBar: some View {
-        HStack(alignment: .bottom, spacing: 9) {
+        HStack(alignment: .bottom, spacing: 8) {
             Menu {
+                Button {
+                    showingGifPicker = true
+                } label: {
+                    Label("Envoyer un GIF animé", systemImage: "sparkles.tv.fill")
+                }
+
                 Button {
                     showingPollComposer = true
                 } label: {
@@ -530,18 +600,34 @@ public struct ChatThreadView: View {
                 Button {
                     showingShareContactPicker = true
                 } label: {
-                    Label("Partager une fiche contact", systemImage: "person.crop.rectangle.fill")
+                    Label("Partager un contact", systemImage: "person.crop.rectangle.fill")
                 }
             } label: {
                 Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 27))
+                    .font(.system(size: 26))
                     .foregroundStyle(activeTheme.primaryColor)
+                    .padding(.bottom, 3)
             }
 
             PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
                 Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(activeTheme.primaryColor)
+                    .padding(.bottom, 6)
+            }
+
+            Button {
+                showingGifPicker = true
+            } label: {
+                Text("GIF")
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .foregroundStyle(activeTheme.primaryColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(activeTheme.primaryColor, lineWidth: 1.5)
+                    )
                     .padding(.bottom, 5)
             }
 
@@ -562,7 +648,7 @@ public struct ChatThreadView: View {
                     }
                 } label: {
                     Image(systemName: showingStickerTray ? "face.smiling.inverse" : "face.smiling")
-                        .font(.system(size: 20))
+                        .font(.system(size: 19))
                         .foregroundStyle(activeTheme.primaryColor)
                         .padding(.trailing, 9)
                         .padding(.bottom, 7)
@@ -590,7 +676,7 @@ public struct ChatThreadView: View {
                         if started {
                             vm.notifyTyping(in: conversationId, kind: "voice", active: true)
                         } else {
-                            vm.showToast("Autorisez le microphone dans Réglages iOS.")
+                            vm.showToast("Autorisez le microphone dans les Réglages de l'iPhone.")
                         }
                     }
                 } label: {
@@ -602,7 +688,7 @@ public struct ChatThreadView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 9)
     }
 
@@ -622,7 +708,7 @@ public struct ChatThreadView: View {
     }
 }
 
-// MARK: - Bulle de Message Riche (Swipe-to-Reply, Réactions, Vocaux, Sondages, Médias)
+// MARK: - Bulle de Message Riche (GIF Animé, Vidéo, Vocal, MailRTE `.mrte`, Réactions)
 
 private struct MessageBubbleRow: View {
     @EnvironmentObject private var audio: ChatMeAudioEngine
@@ -641,6 +727,7 @@ private struct MessageBubbleRow: View {
     let onStar: () -> Void
     let onPin: () -> Void
     let onForward: () -> Void
+    let onInspectMrte: () -> Void
     let onTapImage: (URL) -> Void
     let onTapLocation: (Double, Double) -> Void
 
@@ -686,6 +773,13 @@ private struct MessageBubbleRow: View {
                                         #endif
                                     } label: {
                                         Label("Copier", systemImage: "doc.on.doc")
+                                    }
+                                }
+                                if message.isMailRteEncrypted {
+                                    Button {
+                                        onInspectMrte()
+                                    } label: {
+                                        Label("Conteneur Cenelis MailRTE (.mrte)", systemImage: "lock.shield.fill")
                                     }
                                 }
                                 Button { onStar() } label: {
@@ -795,7 +889,32 @@ private struct MessageBubbleRow: View {
                     }
                     .opacity(0.75)
 
-                case "image", "gif":
+                case "gif":
+                    if let url = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) {
+                        #if canImport(UIKit)
+                        AnimatedGIFView(url: url)
+                            .frame(width: 224, height: 168)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        #else
+                        AsyncImage(url: url)
+                            .frame(width: 224, height: 168)
+                        #endif
+                    }
+                    if !message.body.isEmpty {
+                        Text(message.body)
+                            .font(.system(size: 15))
+                    }
+
+                case "video":
+                    if let url = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) {
+                        ChatVideoBubbleView(url: url)
+                    }
+                    if !message.body.isEmpty {
+                        Text(message.body)
+                            .font(.system(size: 15))
+                    }
+
+                case "image":
                     if let url = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) {
                         Button {
                             onTapImage(url)
@@ -997,6 +1116,20 @@ private struct MessageBubbleRow: View {
 
     private var metadataFooter: some View {
         HStack(spacing: 4) {
+            if message.isMailRteEncrypted {
+                Button {
+                    onInspectMrte()
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 9.5))
+                        Text(".mrte")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    }
+                    .foregroundStyle(ChatMePalette.aquaMint)
+                }
+                .buttonStyle(.plain)
+            }
             if message.isStarred {
                 Image(systemName: "star.fill")
                     .font(.system(size: 9.5))
@@ -1027,7 +1160,7 @@ private struct MessageBubbleRow: View {
     }
 }
 
-// MARK: - Modales Auxiliaires du Fil (Sondage, Partage Contact, Transfert, Visionneuse Photo)
+// MARK: - Modales Auxiliaires (Sondage, Partage Contact, Transfert, Visionneuse Plein Écran)
 
 private struct PollComposerSheet: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -1164,21 +1297,31 @@ private struct FullScreenPhotoViewer: View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
 
-            AsyncImage(url: url) { phase in
-                if case .success(let image) = phase {
-                    image
-                        .resizable()
-                        .scaledToFit()
-                        .scaleEffect(scale)
-                        .gesture(
-                            MagnificationGesture()
-                                .onChanged { val in scale = max(1.0, min(4.0, val)) }
-                                .onEnded { _ in
-                                    withAnimation(.spring()) { scale = 1.0 }
-                                }
-                        )
-                } else {
-                    ProgressView().tint(.white)
+            if url.pathExtension.lowercased() == "gif" {
+                #if canImport(UIKit)
+                AnimatedGIFView(url: url)
+                    .aspectRatio(contentMode: .fit)
+                    .padding()
+                #endif
+            } else if ["mp4", "mov", "m4v"].contains(url.pathExtension.lowercased()) {
+                ChatVideoBubbleView(url: url)
+            } else {
+                AsyncImage(url: url) { phase in
+                    if case .success(let image) = phase {
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .scaleEffect(scale)
+                            .gesture(
+                                MagnificationGesture()
+                                    .onChanged { val in scale = max(1.0, min(4.0, val)) }
+                                    .onEnded { _ in
+                                        withAnimation(.spring()) { scale = 1.0 }
+                                    }
+                            )
+                    } else {
+                        ProgressView().tint(.white)
+                    }
                 }
             }
 

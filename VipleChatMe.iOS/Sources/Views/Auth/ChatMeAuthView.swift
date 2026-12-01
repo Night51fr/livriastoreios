@@ -1,7 +1,7 @@
 import SwiftUI
 import AuthenticationServices
 
-// MARK: - Connexion & Inscription Viple Live ID « Viple ChatMe » (`ChatMeAuthView.swift` • Swift 6)
+// MARK: - Connexion & Création de Compte Viple ID « Viple ChatMe » (`ChatMeAuthView.swift` • Swift 6)
 
 public struct ChatMeAuthView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -16,7 +16,7 @@ public struct ChatMeAuthView: View {
     @State private var email: String = ""
     @State private var password: String = ""
 
-    // Création d'un compte Viple Live ID
+    // Création d'un compte Viple ID
     @State private var useVipleMailDomain: Bool = true
     @State private var vipleMailHandle: String = ""
     @State private var customSignupEmail: String = ""
@@ -24,7 +24,7 @@ public struct ChatMeAuthView: View {
     @State private var firstName: String = ""
     @State private var lastName: String = ""
 
-    // Onboarding Sign in with Apple
+    // Finalisation Connexion avec Apple
     @State private var appleVipleHandle: String = ""
     @State private var appleFirst: String = ""
     @State private var appleLast: String = ""
@@ -47,7 +47,7 @@ public struct ChatMeAuthView: View {
                         appleOnboardingCard
                     } else {
                         if let crossAccount = vm.detectedCrossAppAccount {
-                            crossAppSSOBanner(crossAccount)
+                            crossAppAccountBanner(crossAccount)
                         }
 
                         modePicker
@@ -78,10 +78,10 @@ public struct ChatMeAuthView: View {
                             registerCard
                         }
 
-                        oidcAndAppleCard
+                        vipleIdAndAppleCard
                     }
 
-                    Text("Viple ChatMe pour iOS · Connexion sécurisée Viple Live ID (identity-v2.viple.digital)")
+                    Text("Viple ChatMe pour iPhone · Propulsé par Viple ID")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.58))
                         .multilineTextAlignment(.center)
@@ -106,17 +106,15 @@ public struct ChatMeAuthView: View {
         }
     }
 
-    // MARK: - En-tête
-
     private var heroHeader: some View {
         VStack(spacing: 12) {
             HStack {
                 Spacer()
                 HStack(spacing: 6) {
-                    Image(systemName: "lock.shield.fill")
+                    Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(ChatMePalette.aquaMint)
-                    Text("SSO VIPLE LIVE ID")
+                    Text("COMPTE UNIQUE VIPLE ID")
                         .font(.system(size: 11, weight: .black, design: .rounded))
                         .foregroundStyle(.white)
                 }
@@ -140,16 +138,14 @@ public struct ChatMeAuthView: View {
                 .font(.system(size: 30, weight: .black, design: .rounded))
                 .foregroundStyle(.white)
 
-            Text("Discussions instantanées, messages vocaux, groupes, Stories 24h et appels audio/vidéo reliés à votre Viple Live ID.")
+            Text("Retrouvez vos proches en messages, vocaux, GIFs, appels vidéo et sur la carte de vos amis.")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.82))
                 .multilineTextAlignment(.center)
         }
     }
 
-    // MARK: - Détection Automatique Session Viple sur l'iPhone
-
-    private func crossAppSSOBanner(_ account: ChatMeCrossAppAccount) -> some View {
+    private func crossAppAccountBanner(_ account: ChatMeCrossAppAccount) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 ChatMeAvatarView(
@@ -159,7 +155,7 @@ public struct ChatMeAuthView: View {
                     isOnline: true
                 )
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("COMPTE VIPLE LIVE ID DÉTECTÉ")
+                    Text("COMPTE VIPLE DÉTECTÉ SUR CET IPHONE")
                         .font(.system(size: 10.5, weight: .black, design: .rounded))
                         .foregroundStyle(ChatMePalette.aquaMint)
                     Text(account.displayName)
@@ -179,9 +175,9 @@ public struct ChatMeAuthView: View {
                     if vm.isBusyAuth {
                         ProgressView().tint(.white)
                     } else {
-                        Image(systemName: "bolt.fill")
+                        Image(systemName: "arrow.right.circle.fill")
                     }
-                    Text("Continuer en tant que \(account.displayName)")
+                    Text("Continuer avec \(account.displayName)")
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                 }
                 .frame(maxWidth: .infinity)
@@ -227,11 +223,9 @@ public struct ChatMeAuthView: View {
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.11)))
     }
 
-    // MARK: - Formulaire Connexion Viple Live ID
-
     private var loginCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Connexion Viple Live ID")
+            Text("Vos identifiants")
                 .font(.system(size: 17, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
@@ -240,7 +234,7 @@ public struct ChatMeAuthView: View {
                     Image(systemName: "envelope.fill")
                         .foregroundStyle(.white.opacity(0.65))
                         .frame(width: 20)
-                    TextField("Adresse @viplemail.fr ou e-mail Viple", text: $email)
+                    TextField("Adresse @viplemail.fr ou e-mail", text: $email)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
@@ -250,10 +244,10 @@ public struct ChatMeAuthView: View {
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.09)))
 
                 HStack(spacing: 10) {
-                    Image(systemName: "key.fill")
+                    Image(systemName: "lock.fill")
                         .foregroundStyle(.white.opacity(0.65))
                         .frame(width: 20)
-                    SecureField("Mot de passe Viple Live ID", text: $password)
+                    SecureField("Mot de passe", text: $password)
                         .foregroundStyle(.white)
                 }
                 .padding(13)
@@ -267,7 +261,7 @@ public struct ChatMeAuthView: View {
                     if vm.isBusyAuth {
                         ProgressView().tint(.white)
                     }
-                    Text("Se connecter à Viple ChatMe")
+                    Text("Se connecter")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                 }
                 .frame(maxWidth: .infinity)
@@ -285,11 +279,9 @@ public struct ChatMeAuthView: View {
         )
     }
 
-    // MARK: - Formulaire Création Viple Live ID
-
     private var registerCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Nouveau compte Viple Live ID")
+            Text("Créer mon compte Viple ID")
                 .font(.system(size: 17, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
@@ -306,7 +298,7 @@ public struct ChatMeAuthView: View {
             }
 
             Toggle(isOn: $useVipleMailDomain) {
-                Text("Créer une adresse @viplemail.fr gratuite")
+                Text("Obtenir une adresse @viplemail.fr gratuite")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.white)
             }
@@ -356,7 +348,7 @@ public struct ChatMeAuthView: View {
             } label: {
                 HStack(spacing: 8) {
                     if vm.isBusyAuth { ProgressView().tint(.white) }
-                    Text("Créer mon Viple Live ID & ouvrir ChatMe")
+                    Text("Créer mon compte et ouvrir ChatMe")
                         .font(.system(size: 15.5, weight: .bold, design: .rounded))
                 }
                 .frame(maxWidth: .infinity)
@@ -374,17 +366,15 @@ public struct ChatMeAuthView: View {
         )
     }
 
-    // MARK: - Connexion OIDC Navigateur Intégré & Sign in with Apple
-
-    private var oidcAndAppleCard: some View {
+    private var vipleIdAndAppleCard: some View {
         VStack(spacing: 12) {
             Button {
                 Task { await vm.signInWithOIDCBrowser() }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "person.badge.key.fill")
+                    Image(systemName: "person.badge.shield.checkmark.fill")
                         .font(.system(size: 16, weight: .bold))
-                    Text("Continuer avec le SSO Web Viple Live ID")
+                    Text("Se connecter avec Viple ID")
                         .font(.system(size: 14.5, weight: .bold, design: .rounded))
                 }
                 .frame(maxWidth: .infinity)
@@ -421,21 +411,19 @@ public struct ChatMeAuthView: View {
         }
     }
 
-    // MARK: - Finalisation Sign in with Apple
-
     private var appleOnboardingCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Finaliser votre Viple Live ID")
+            Text("Finaliser votre profil Viple ID")
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
-            Toggle("J'ai déjà un compte Viple Live ID", isOn: $appleLinkExisting)
+            Toggle("J'ai déjà un compte Viple ID", isOn: $appleLinkExisting)
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.white)
                 .tint(ChatMePalette.aquaMint)
 
             if appleLinkExisting {
-                TextField("Adresse Viple Live ID existante", text: $appleExistingEmail)
+                TextField("Adresse Viple ID existante", text: $appleExistingEmail)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     .padding(13)
@@ -447,7 +435,7 @@ public struct ChatMeAuthView: View {
                     .background(RoundedRectangle(cornerRadius: 13).fill(Color.white.opacity(0.1)))
                     .foregroundStyle(.white)
 
-                Button("Associer mon compte Viple Live ID") {
+                Button("Associer mon compte Viple ID") {
                     Task {
                         await vm.linkExistingVipleAccountToApple(
                             email: appleExistingEmail,
@@ -483,7 +471,7 @@ public struct ChatMeAuthView: View {
                 .padding(13)
                 .background(RoundedRectangle(cornerRadius: 13).fill(Color.white.opacity(0.1)))
 
-                Button("Activer mon compte Viple ChatMe") {
+                Button("Ouvrir Viple ChatMe") {
                     Task {
                         await vm.completeAppleOnboarding(
                             vipleMailUser: appleVipleHandle,

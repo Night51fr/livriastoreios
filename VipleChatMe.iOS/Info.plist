@@ -17,21 +17,21 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2026.11.1</string>
+	<string>2026.12.1</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Viple ChatMe utilise l'appareil photo pour passer des appels vidéo, capturer des photos dans vos discussions et publier des Stories 24h.</string>
+	<string>Viple ChatMe utilise l'appareil photo pour vos appels vidéo, vos photos dans les discussions et vos Stories.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Viple ChatMe utilise le microphone pour enregistrer vos messages vocaux et passer vos appels audio et vidéo.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Viple ChatMe accède à votre photothèque pour partager des photos, des vidéos, des Stories et personnaliser votre photo de profil.</string>
+	<string>Viple ChatMe accède à votre photothèque pour envoyer vos photos, vidéos et Stories et choisir votre photo de profil.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Viple ChatMe utilise votre position uniquement lorsque vous choisissez d'envoyer votre localisation dans une conversation.</string>
+	<string>Viple ChatMe utilise votre position lorsque vous choisissez d'apparaître sur la carte de vos amis ou de partager un lieu dans une discussion.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
