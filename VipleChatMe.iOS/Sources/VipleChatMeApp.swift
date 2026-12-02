@@ -59,72 +59,126 @@ public struct VipleChatMeApp: App {
 
     public var body: some Scene {
         WindowGroup {
-            ZStack(alignment: .top) {
-                Group {
-                    if vm.isBootstrappingLaunch {
-                        ChatMeLaunchView()
-                    } else if vm.isAuthenticated {
-                        ChatMeMainTabView()
-                    } else {
-                        ChatMeAuthView()
-                    }
-                }
+            ChatMeRootExperienceShellView()
                 .environmentObject(vm)
                 .environmentObject(audio)
                 .environmentObject(notifManager)
-
-                if let toast = vm.toastBannerMessage {
-                    Text(toast)
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 11)
-                        .background(
-                            Capsule()
-                                .fill(Color(chatMeHex: "#0E1D3B").opacity(0.95))
-                                .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
-                        )
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .zIndex(99)
+                .fullScreenCover(item: $vm.activeCall) { call in
+                    ActiveCallFullScreenView(call: call)
+                        .environmentObject(vm)
                 }
-            }
-            .fullScreenCover(item: $vm.activeCall) { call in
-                ActiveCallFullScreenView(call: call)
-                    .environmentObject(vm)
-            }
-            .task {
-                await vm.bootstrapInitialSession()
-            }
-            .onChange(of: scenePhase) { _, newPhase in
-                switch newPhase {
-                case .active:
-                    if vm.isAuthenticated {
-                        ChatMeAPIClient.shared.ensureWebSocketConnected()
-                        Task {
-                            if let openId = vm.activeOpenConversationId {
-                                await vm.pollOpenConversationMessages(for: openId)
+                .task {
+                    await vm.bootstrapInitialSession()
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    switch newPhase {
+                    case .active:
+                        if vm.isAuthenticated {
+                            ChatMeAPIClient.shared.ensureWebSocketConnected()
+                            Task {
+                                if let openId = vm.activeOpenConversationId {
+                                    await vm.pollOpenConversationMessages(for: openId)
+                                }
+                                await vm.refreshBootstrapSilently()
                             }
-                            await vm.refreshBootstrapSilently()
                         }
+                    case .inactive:
+                        break
+                    case .background:
+                        ChatMeAPIClient.shared.disconnectWebSocket(abruptForBackground: true)
+                        ChatMeAudioEngine.shared.suspendForBackground()
+                        #if canImport(UIKit)
+                        ChatMeBackgroundScheduler.scheduleNextRefresh()
+                        #endif
+                    @unknown default:
+                        break
                     }
-                case .inactive:
-                    break
-                case .background:
-                    ChatMeAPIClient.shared.disconnectWebSocket(abruptForBackground: true)
-                    ChatMeAudioEngine.shared.suspendForBackground()
-                    #if canImport(UIKit)
-                    ChatMeBackgroundScheduler.scheduleNextRefresh()
-                    #endif
-                @unknown default:
-                    break
+                }
+                .onChange(of: notifManager.pendingConversationDeepLinkId) { _, convId in
+                    if let convId, vm.isAuthenticated {
+                        vm.selectedTab = .chats
+                        vm.activeOpenConversationId = convId
+                        notifManager.pendingConversationDeepLinkId = nil
+                    }
+                }
+        }
+    }
+}
+
+private struct ChatMeRootExperienceShellView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+
+    private enum LaunchExperienceStage {
+        case cenelisAppsIntro
+        case chatMeSplash
+        case ready
+    }
+
+    @State private var launchStage: LaunchExperienceStage = .cenelisAppsIntro
+    @State private var chatMeMinimumSplashDone: Bool = false
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Group {
+                switch launchStage {
+                case .cenelisAppsIntro:
+                    CenelisAppsIntroView(currentApp: .vipleChatMe) {
+                        transitionFromEcosystemPortalToAppSplash()
+                    }
+                    .transition(.opacity)
+                    .zIndex(30)
+
+                case .chatMeSplash:
+                    ChatMeLaunchView()
+                        .transition(.opacity)
+                        .zIndex(25)
+
+                case .ready:
+                    if vm.isAuthenticated {
+                        ChatMeMainTabView()
+                            .transition(.opacity)
+                    } else {
+                        ChatMeAuthView()
+                            .transition(.opacity)
+                    }
                 }
             }
-            .onChange(of: notifManager.pendingConversationDeepLinkId) { _, convId in
-                if let convId, vm.isAuthenticated {
-                    vm.selectedTab = .chats
-                    vm.activeOpenConversationId = convId
-                    notifManager.pendingConversationDeepLinkId = nil
+
+            if launchStage == .ready, let toast = vm.toastBannerMessage {
+                Text(toast)
+                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
+                    .background(
+                        Capsule()
+                            .fill(Color(chatMeHex: "#0E1D3B").opacity(0.95))
+                            .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
+                    )
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(99)
+            }
+        }
+        .onChange(of: vm.isBootstrappingLaunch) { _, isBootstrapping in
+            if !isBootstrapping && chatMeMinimumSplashDone && launchStage == .chatMeSplash {
+                withAnimation(.easeInOut(duration: 0.42)) {
+                    launchStage = .ready
+                }
+            }
+        }
+    }
+
+    private func transitionFromEcosystemPortalToAppSplash() {
+        withAnimation(.easeOut(duration: 0.24)) {
+            launchStage = .chatMeSplash
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_050_000_000)
+            chatMeMinimumSplashDone = true
+            if !vm.isBootstrappingLaunch && launchStage == .chatMeSplash {
+                withAnimation(.easeInOut(duration: 0.42)) {
+                    launchStage = .ready
                 }
             }
         }
