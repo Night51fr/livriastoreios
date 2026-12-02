@@ -229,6 +229,25 @@ public struct ChatMeSettingsView: View {
                     }
 
                     Section("Confidentialité & Carte") {
+                        NavigationLink {
+                            ChatMeFeatureAddonsListView()
+                                .environmentObject(vm)
+                        } label: {
+                            HStack {
+                                Label("Ajouts de fonctions", systemImage: "puzzlepiece.extension.fill")
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                if vm.canUsePrivateRte {
+                                    Text("PrivateRTE actif")
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(ChatMePalette.onlineGreen.opacity(0.18)))
+                                        .foregroundStyle(ChatMePalette.onlineGreen)
+                                }
+                            }
+                        }
+
                         Toggle(isOn: $readReceipts) {
                             Label("Confirmations de lecture", systemImage: "checkmark.circle.fill")
                         }
@@ -1794,5 +1813,333 @@ private struct AdminSupportTicketReplyView: View {
         }
         .navigationTitle(liveTicket.subject)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Ajouts de fonctions -> PrivateRTE (« Demander l'accès » via Assistance Viple & « C'est quoi PrivateRTE »)
+
+public struct ChatMeFeatureAddonsListView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+
+    public init() {}
+
+    public var body: some View {
+        List {
+            Section {
+                NavigationLink {
+                    ChatMePrivateRteAddonDetailView()
+                        .environmentObject(vm)
+                } label: {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color(chatMeHex: "#10B981").opacity(0.16))
+                                .frame(width: 44, height: 44)
+                            Image(systemName: "key.shield.fill")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(Color(chatMeHex: "#10B981"))
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("PrivateRTE")
+                                    .font(.system(size: 16, weight: .black, design: .rounded))
+                                Text(vm.canUsePrivateRte ? "Activé" : "Sur demande")
+                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        Capsule().fill(
+                                            vm.canUsePrivateRte
+                                                ? ChatMePalette.onlineGreen.opacity(0.18)
+                                                : ChatMePalette.electricBlue.opacity(0.15)
+                                        )
+                                    )
+                                    .foregroundStyle(vm.canUsePrivateRte ? ChatMePalette.onlineGreen : ChatMePalette.electricBlue)
+                            }
+                            Text("Chiffrement post-quantique sans aucune clé détenue par Cenelis")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            } header: {
+                Text("Fonctions complémentaires disponibles")
+            } footer: {
+                Text("Sélectionnez une fonction pour découvrir son fonctionnement ou demander son activation sur votre compte Viple ID.")
+            }
+        }
+        .navigationTitle("Ajouts de fonctions")
+    }
+}
+
+public struct ChatMePrivateRteAddonDetailView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+
+    public init() {}
+
+    public var body: some View {
+        List {
+            Section {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color(chatMeHex: "#10B981").opacity(0.16))
+                            .frame(width: 50, height: 50)
+                        Image(systemName: "lock.laptopcomputer")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(Color(chatMeHex: "#10B981"))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Cenelis PrivateRTE")
+                            .font(.system(size: 17, weight: .black, design: .rounded))
+                        Text(vm.canUsePrivateRte ? "Accès actif sur votre compte Viple ID" : "Disponible sur validation Assistance Viple")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(vm.canUsePrivateRte ? ChatMePalette.onlineGreen : .secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section("Options PrivateRTE") {
+                NavigationLink {
+                    ChatMePrivateRteRequestFormView()
+                        .environmentObject(vm)
+                } label: {
+                    Label("Demander l'accès", systemImage: "envelope.badge.shield.half.filled.fill")
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundStyle(ChatMePalette.electricBlue)
+                }
+
+                NavigationLink {
+                    ChatMePrivateRteExplainerView()
+                } label: {
+                    Label("C'est quoi PrivateRTE", systemImage: "questionmark.circle.fill")
+                        .font(.system(size: 15.5, weight: .semibold))
+                }
+            }
+        }
+        .navigationTitle("PrivateRTE")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+public struct ChatMePrivateRteRequestFormView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @State private var usageType: String = "Échanges personnels confidentiels"
+    @State private var contactEmail: String = ""
+    @State private var details: String = ""
+    @State private var isSubmitting: Bool = false
+    @State private var createdTicketRef: String? = nil
+    @State private var errorMessage: String? = nil
+
+    private let usageOptions = [
+        "Échanges personnels confidentiels",
+        "Activité professionnelle / Direction",
+        "Journalisme, juridique ou médical",
+        "Équipe ou projet sensible"
+    ]
+
+    public init() {}
+
+    public var body: some View {
+        Form {
+            if vm.canUsePrivateRte {
+                Section {
+                    Label("PrivateRTE est déjà activé sur votre compte (\(vm.me.vipleMail)). Vous pouvez tout de même soumettre une demande complémentaire.", systemImage: "checkmark.seal.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(ChatMePalette.onlineGreen)
+                }
+            }
+
+            if let ref = createdTicketRef {
+                Section("Demande enregistrée") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 22))
+                                .foregroundStyle(ChatMePalette.onlineGreen)
+                            Text("Ticket Assistance Viple créé")
+                                .font(.system(size: 16, weight: .black, design: .rounded))
+                        }
+                        Text("Référence : \(ref)")
+                            .font(.system(size: 14, weight: .bold, design: .monospaced))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                        Text("Votre demande a été transmise à Assistance Viple. Vous serez notifié dès que l'accès PrivateRTE sera activé sur votre compte Viple Mail et ChatMe.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                }
+            } else {
+                Section("Votre compte Viple ID") {
+                    HStack {
+                        Text("Titulaire")
+                        Spacer()
+                        Text(vm.me.displayName).foregroundStyle(.secondary)
+                    }
+                    TextField("E-mail de contact", text: $contactEmail)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                }
+
+                Section("Votre demande") {
+                    Picker("Cadre d'utilisation", selection: $usageType) {
+                        ForEach(usageOptions, id: \.self) { opt in
+                            Text(opt).tag(opt)
+                        }
+                    }
+                    TextField("Expliquez pourquoi vous souhaitez activer PrivateRTE…", text: $details, axis: .vertical)
+                        .lineLimit(4...9)
+                }
+
+                if let err = errorMessage {
+                    Section {
+                        Text(err)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(ChatMePalette.dangerRed)
+                    }
+                }
+
+                Section {
+                    Button {
+                        errorMessage = nil
+                        isSubmitting = true
+                        Task {
+                            let res = await vm.requestPrivateRteAccessTicket(
+                                usageType: usageType,
+                                details: details,
+                                contactEmail: contactEmail
+                            )
+                            isSubmitting = false
+                            if res.ok {
+                                createdTicketRef = res.reference.isEmpty ? "Enregistré" : res.reference
+                            } else {
+                                errorMessage = res.error ?? "Une erreur est survenue."
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isSubmitting {
+                                ProgressView()
+                            } else {
+                                Label("Envoyer la demande à Assistance Viple", systemImage: "paperplane.fill")
+                                    .font(.system(size: 15, weight: .bold))
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isSubmitting || details.trimmingCharacters(in: .whitespacesAndNewlines).count < 5)
+                } footer: {
+                    Text("Ce formulaire ouvre automatiquement un ticket officiel dans Assistance Viple (assistance.viplenetwork.com) rattaché à votre compte.")
+                }
+            }
+        }
+        .navigationTitle("Demander l'accès")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if contactEmail.isEmpty {
+                contactEmail = vm.me.vipleMail.isEmpty ? vm.me.email : vm.me.vipleMail
+            }
+        }
+    }
+}
+
+public struct ChatMePrivateRteExplainerView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init() {}
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "key.shield.fill")
+                            .font(.system(size: 26, weight: .bold))
+                            .foregroundStyle(Color(chatMeHex: "#10B981"))
+                        Text("Qu'est-ce que Cenelis PrivateRTE ?")
+                            .font(.system(size: 19, weight: .black, design: .rounded))
+                    }
+                    Text("Cenelis PrivateRTE est le niveau de confidentialité le plus élevé conçu par Cenelis SA pour Viple ChatMe et Viple Mail. Vos messages, courriers et pièces jointes sont chiffrés directement sur votre appareil avant leur envoi avec une encapsulation hybride post-quantique (P-256 + ML-KEM-768) et un renouvellement asymétrique continu des clés.")
+                        .font(.system(size: 14.5))
+                        .lineSpacing(4)
+                    Text("Contrairement à une messagerie classique, Cenelis SA ne détient strictement aucune clé de recouvrement (absence totale de bloc envelope_recovery) : seuls vos appareils enregistrés et ceux de vos destinataires peuvent déchiffrer le contenu.")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .lineSpacing(4)
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Différences entre MailRTE et PrivateRTE")
+                        .font(.system(size: 17, weight: .black, design: .rounded))
+
+                    comparisonRow(
+                        title: "1. Détention des clés de déchiffrement",
+                        mailRte: "Protection temps réel gérée avec séquestre de continuité Cenelis (HSM / quorum d'administrateurs audité).",
+                        privateRte: "Zéro connaissance serveur (Zero-Knowledge) : clés privées uniquement sur les appareils des participants."
+                    )
+
+                    comparisonRow(
+                        title: "2. Continuité en cas de perte de tous vos appareils",
+                        mailRte: "Récupération possible de vos archives protégées après authentification forte.",
+                        privateRte: "Aucune récupération possible par Cenelis si tous vos appareils autorisés sont perdus."
+                    )
+
+                    comparisonRow(
+                        title: "3. Protection post-quantique & anti-rétrogradation",
+                        mailRte: "X25519 + ML-KEM-768, Double Ratchet, durée de vie contrôlée (TTL) et révocation serveur instantanée.",
+                        privateRte: "P-256 + ML-KEM-768 par appareil, Double Ratchet asymétrique auto-réparateur, profil signé anti-downgrade rejetant tout bloc de recouvrement."
+                    )
+
+                    comparisonRow(
+                        title: "4. Conditions d'activation",
+                        mailRte: "Disponible nativement pour tous les utilisateurs Viple Mail et Viple ChatMe.",
+                        privateRte: "Activé sur demande vérifiée via Assistance Viple."
+                    )
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+            }
+            .padding(16)
+        }
+        .background(ChatMePalette.screenBackground(for: colorScheme).ignoresSafeArea())
+        .navigationTitle("C'est quoi PrivateRTE")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func comparisonRow(title: String, mailRte: String, privateRte: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    Text("MailRTE")
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(ChatMePalette.violetPulse.opacity(0.16)))
+                        .foregroundStyle(ChatMePalette.violetPulse)
+                    Text(mailRte)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                HStack(alignment: .top, spacing: 8) {
+                    Text("PrivateRTE")
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color(chatMeHex: "#10B981").opacity(0.16)))
+                        .foregroundStyle(Color(chatMeHex: "#10B981"))
+                    Text(privateRte)
+                        .font(.system(size: 13))
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

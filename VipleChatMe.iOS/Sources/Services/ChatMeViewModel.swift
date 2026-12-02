@@ -1739,6 +1739,35 @@ public final class ChatMeViewModel: ObservableObject {
         return false
     }
 
+    public func requestPrivateRteAccessTicket(
+        usageType: String,
+        details: String,
+        contactEmail: String
+    ) async -> (ok: Bool, reference: String, error: String?) {
+        struct AddonTicketResp: Decodable {
+            let ok: Bool
+            let reference: String?
+            let message: String?
+            let error: String?
+        }
+        do {
+            let res: AddonTicketResp = try await api.postJSON("/addons/privaterte/request-access", body: [
+                "usageType": usageType,
+                "details": details,
+                "contactEmail": contactEmail
+            ])
+            if res.ok {
+                let ref = res.reference ?? ""
+                ChatMeHaptics.success()
+                showToast(ref.isEmpty ? "Demande envoyée à Assistance Viple" : "Ticket Assistance Viple \(ref) créé")
+                return (true, ref, nil)
+            }
+            return (false, "", res.error ?? "Impossible d'envoyer la demande.")
+        } catch {
+            return (false, "", error.localizedDescription)
+        }
+    }
+
     public func loadNewsArticles() async {
         if let res: ChatMeNewsResponse = try? await api.getJSON("/news"),
            let items = res.articles {
