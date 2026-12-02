@@ -53,7 +53,18 @@ public final class ChatMeViewModel: ObservableObject {
     // Données principales
     @Published public var me: ChatMeUser = ChatMeUser()
     @Published public var isAdmin: Bool = false
+    @Published public var isAdminModeActive: Bool = false
+    @Published public var adminActorEmail: String = ""
+    @Published public var adminPinSafariURL: URL? = nil
+    @Published public var isActivatingAdminMode: Bool = false
+    @Published public var adminReports: [ChatMeAdminReportItem] = []
+    @Published public var adminLogs: [ChatMeAdminLogItem] = []
+    @Published public var adminSupportTickets: [ChatMeAdminTicketItem] = []
     @Published public var canUsePrivateRte: Bool = false
+
+    private static let savedPersonalTokenBeforeAdminKey = "viple.chatme.personalBearerBeforeAdmin.v1"
+    private var adminPinPollingTask: Task<Void, Never>? = nil
+    private var pendingAdminPinNonce: String = ""
     @Published public var conversations: [ChatMeConversation] = []
     @Published public var messagesByConversation: [Int: [ChatMeMessage]] = [:]
     @Published public var contacts: [ChatMeUser] = []
@@ -372,6 +383,15 @@ public final class ChatMeViewModel: ObservableObject {
     }
 
     public func signOut() async {
+        adminPinPollingTask?.cancel()
+        adminPinSafariURL = nil
+        if isAdminModeActive {
+            await api.postFireAndForget("/admin-mode/deactivate", body: [:])
+            if let personal = UserDefaults.standard.string(forKey: Self.savedPersonalTokenBeforeAdminKey), !personal.isEmpty {
+                api.bearerToken = personal
+            }
+            UserDefaults.standard.removeObject(forKey: Self.savedPersonalTokenBeforeAdminKey)
+        }
         await api.postFireAndForget("/sso/clear", body: [
             "deviceId": ChatMeDeviceIdentity.resolvedDeviceId()
         ])
@@ -383,6 +403,11 @@ public final class ChatMeViewModel: ObservableObject {
 
         isAuthenticated = false
         isAdmin = false
+        isAdminModeActive = false
+        adminActorEmail = ""
+        adminReports = []
+        adminLogs = []
+        adminSupportTickets = []
         canUsePrivateRte = false
         me = ChatMeUser()
         conversations = []
@@ -424,6 +449,9 @@ public final class ChatMeViewModel: ObservableObject {
         if let adm = boot.isAdmin {
             self.isAdmin = adm
         }
+        let serverAdminMode = boot.isAdminMode ?? false
+        self.isAdminModeActive = serverAdminMode
+        self.adminActorEmail = boot.adminActorEmail ?? ""
         self.canUsePrivateRte = boot.canUsePrivateRte ?? false
         Task { await ChatMePrivateRteCrypto.shared.ensureDeviceKeyRegistered(userId: meUser.id) }
         self.conversations = boot.conversations
@@ -795,7 +823,9 @@ public final class ChatMeViewModel: ObservableObject {
     }
 
     public func loadTrendingGifs() async {
-        if let res: ChatMeGifsResponse = try? await api.getJSON("/gifs/trending") {
+        if let res: ChatMeGifsResponse = try? await api.getJSON("/gifs/trending", queryItems: [
+            URLQueryItem(name: "limit", value: "120")
+        ]) {
             trendingGifs = res.gifs
         }
     }
@@ -807,7 +837,8 @@ public final class ChatMeViewModel: ObservableObject {
             return
         }
         if let res: ChatMeGifsResponse = try? await api.getJSON("/gifs/search", queryItems: [
-            URLQueryItem(name: "q", value: clean)
+            URLQueryItem(name: "q", value: clean),
+            URLQueryItem(name: "limit", value: "100")
         ]) {
             gifSearchResults = res.gifs
         }
@@ -1105,18 +1136,43 @@ public final class ChatMeViewModel: ObservableObject {
         isPinned: Bool? = nil,
         isMuted: Bool? = nil,
         isArchived: Bool? = nil,
-        unreadOverride: Bool? = nil
+        unreadOverride: Bool? = nil,
+        wallpaperUrl: String? = nil
     ) async {
         var body: [String: Any] = [:]
         if let isPinned { body["isPinned"] = isPinned }
         if let isMuted { body["isMuted"] = isMuted }
         if let isArchived { body["isArchived"] = isArchived }
         if let unreadOverride { body["unreadOverride"] = unreadOverride }
+        if let wallpaperUrl { body["wallpaperUrl"] = wallpaperUrl }
 
         if let env: ChatMeConversationEnvelope = try? await api.postJSON("/conversations/\(conv.id)/preferences", body: body),
            let updated = env.conversation {
             upsertConversation(updated)
         }
+    }
+
+    public func uploadConversationWallpaper(imageData: Data, for conv: ChatMeConversation) async {
+        do {
+            let uploaded = try await api.uploadMediaMultipart(
+                fileData: imageData,
+                fileName: "wallpaper_\(conv.id)_\(Int(Date().timeIntervalSince1970)).jpg",
+                mimeType: "image/jpeg"
+            )
+            if let mediaUrl = uploaded.mediaUrl, !mediaUrl.isEmpty {
+                await setConversationPreference(conv, wallpaperUrl: mediaUrl)
+                ChatMeHaptics.success()
+                showToast("Fond d'écran appliqué à la discussion")
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func clearConversationWallpaper(for conv: ChatMeConversation) async {
+        await setConversationPreference(conv, wallpaperUrl: "")
+        ChatMeHaptics.light()
+        showToast("Fond d'écran retiré")
     }
 
     public func updateConversationSettings(
@@ -1332,24 +1388,77 @@ public final class ChatMeViewModel: ObservableObject {
         }
     }
 
-    public func publishPhotoStory(imageData: Data, caption: String) async {
+    public func publishPhotoStory(
+        imageData: Data,
+        caption: String,
+        music: ChatMeStoryMusicTrack? = nil,
+        locationLabel: String = ""
+    ) async {
         do {
             let upload = try await api.uploadMediaMultipart(
                 fileData: imageData,
                 fileName: "story_\(Int(Date().timeIntervalSince1970)).jpg",
                 mimeType: "image/jpeg"
             )
-            if let mediaUrl = upload.mediaUrl,
-               let res: ChatMeStoriesResponse = try? await api.postJSON("/stories", body: [
-                   "kind": "image",
-                   "caption": caption,
-                   "mediaUrl": mediaUrl
-               ]) {
-                stories = res.stories
-                ChatMeHaptics.success()
+            if let mediaUrl = upload.mediaUrl {
+                var body: [String: Any] = [
+                    "kind": "image",
+                    "caption": caption,
+                    "mediaUrl": mediaUrl,
+                    "locationLabel": locationLabel
+                ]
+                if let music {
+                    body["musicTitle"] = music.title
+                    body["musicArtist"] = music.artist
+                    body["musicPreviewUrl"] = music.previewUrl
+                    body["musicCoverUrl"] = music.coverUrl
+                }
+                if let res: ChatMeStoriesResponse = try? await api.postJSON("/stories", body: body) {
+                    stories = res.stories
+                    ChatMeHaptics.success()
+                    showToast(isAdminModeActive ? "Story publiée sur @chatme" : "Story publiée (visible 24h)")
+                }
             }
         } catch {
             showToast(error.localizedDescription)
+        }
+    }
+
+    public func searchStoryMusic(query: String) async -> [ChatMeStoryMusicTrack] {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let res: ChatMeStoryMusicSearchResponse = try? await api.getJSON("/stories/music/search", queryItems: [
+            URLQueryItem(name: "q", value: clean)
+        ]), res.ok {
+            return res.tracks
+        }
+        return []
+    }
+
+    public func toggleStoryLike(storyId: Int) async {
+        ChatMeHaptics.light()
+        for gIdx in stories.indices {
+            if let sIdx = stories[gIdx].items.firstIndex(where: { $0.id == storyId }) {
+                let wasLiked = stories[gIdx].items[sIdx].likedByMe
+                stories[gIdx].items[sIdx].likedByMe = !wasLiked
+                stories[gIdx].items[sIdx].likeCount = max(0, stories[gIdx].items[sIdx].likeCount + (wasLiked ? -1 : 1))
+            }
+        }
+        if let res: ChatMeStoryLikeResponse = try? await api.postJSON("/stories/\(storyId)/like", body: [:]),
+           res.ok, let srvLiked = res.liked, let srvCount = res.likeCount {
+            for gIdx in stories.indices {
+                if let sIdx = stories[gIdx].items.firstIndex(where: { $0.id == storyId }) {
+                    stories[gIdx].items[sIdx].likedByMe = srvLiked
+                    stories[gIdx].items[sIdx].likeCount = srvCount
+                }
+            }
+        }
+    }
+
+    public func deleteStory(storyId: Int) async {
+        if let res: ChatMeStoriesResponse = try? await api.postJSON("/stories/\(storyId)/delete", body: [:]),
+           res.ok {
+            stories = res.stories
+            showToast("Story supprimée")
         }
     }
 
@@ -1383,16 +1492,6 @@ public final class ChatMeViewModel: ObservableObject {
                 self.callKitMutedState = false
                 ChatMeHaptics.medium()
                 ChatMeCallKitManager.shared.reportOutgoingCall(call)
-
-                // Si appel vers le compte officiel @chatme, décrochage de test après 1.5 s
-                if peer.handle == "chatme" {
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        if self.activeCall?.id == call.id {
-                            await self.answerIncomingCall()
-                        }
-                    }
-                }
             }
         } catch {
             showToast(error.localizedDescription)
@@ -1768,6 +1867,187 @@ public final class ChatMeViewModel: ObservableObject {
             }
         } catch {
             showToast(error.localizedDescription)
+        }
+        return false
+    }
+
+    // MARK: - 12. Mode Admin PIN Cenelis Connect & Bascule sur `Équipe ChatMe` (`@chatme`)
+
+    public func openAdminModePinBrowser() {
+        guard isAdmin, !isAdminModeActive, let token = api.bearerToken, !token.isEmpty else { return }
+        adminPinPollingTask?.cancel()
+        let nonce = "cmadm-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        pendingAdminPinNonce = nonce
+
+        var comps = URLComponents(string: "https://chatme.viplenetwork.com/api/mobile/v1/admin-mode/pin-start")
+        comps?.queryItems = [
+            URLQueryItem(name: "token", value: token),
+            URLQueryItem(name: "nonce", value: nonce)
+        ]
+        guard let url = comps?.url else { return }
+        adminPinSafariURL = url
+
+        adminPinPollingTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard self.pendingAdminPinNonce == nonce else { return }
+
+                if let st: ChatMeAdminPinStatusResponse = try? await self.api.getJSON("/admin-mode/pin-status", queryItems: [
+                    URLQueryItem(name: "nonce", value: nonce)
+                ]), st.verified, let proof = st.proof, !proof.isEmpty {
+                    await self.completeAdminModeActivation(nonce: nonce, proof: proof)
+                    return
+                }
+            }
+        }
+    }
+
+    public func handleAdminPinSafariDismissed() async {
+        let nonce = pendingAdminPinNonce
+        adminPinPollingTask?.cancel()
+        adminPinSafariURL = nil
+        guard !isAdminModeActive, !isActivatingAdminMode, !nonce.isEmpty else { return }
+
+        if let st: ChatMeAdminPinStatusResponse = try? await api.getJSON("/admin-mode/pin-status", queryItems: [
+            URLQueryItem(name: "nonce", value: nonce)
+        ]), st.verified, let proof = st.proof, !proof.isEmpty {
+            await completeAdminModeActivation(nonce: nonce, proof: proof)
+        }
+    }
+
+    public func handleIncomingDeepLinkURL(_ url: URL) async {
+        guard url.scheme?.lowercased() == "viplechatme",
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        let host = (url.host ?? "").lowercased()
+        let items = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+
+        if host == "admin-pin-verified", items["ok"] == "1",
+           let nonce = items["nonce"], !nonce.isEmpty,
+           let proof = items["proof"], !proof.isEmpty {
+            await completeAdminModeActivation(nonce: nonce, proof: proof)
+        }
+    }
+
+    private func completeAdminModeActivation(nonce: String, proof: String) async {
+        guard !isAdminModeActive, !isActivatingAdminMode else { return }
+        isActivatingAdminMode = true
+        defer { isActivatingAdminMode = false }
+
+        adminPinPollingTask?.cancel()
+        pendingAdminPinNonce = ""
+        let hadOpenSheet = (adminPinSafariURL != nil)
+        adminPinSafariURL = nil
+        if hadOpenSheet {
+            try? await Task.sleep(nanoseconds: 320_000_000)
+        }
+
+        do {
+            let personalToken = api.bearerToken ?? ""
+            let res: ChatMeAdminActivateResponse = try await api.postJSON("/admin-mode/activate", body: [
+                "nonce": nonce,
+                "proof": proof
+            ])
+            guard res.ok, let adminToken = res.adminToken, !adminToken.isEmpty else {
+                showToast(res.error ?? "Impossible d'activer le Mode Admin.")
+                return
+            }
+
+            if !personalToken.isEmpty {
+                UserDefaults.standard.set(personalToken, forKey: Self.savedPersonalTokenBeforeAdminKey)
+            }
+
+            api.disconnectWebSocket()
+            api.bearerToken = adminToken
+            messagesByConversation = [:]
+            activeOpenConversationId = nil
+
+            if let boot = res.bootstrap, let meUser = boot.me {
+                applyBootstrap(boot, meUser: meUser)
+            } else {
+                await refreshBootstrap()
+            }
+            self.isAdminModeActive = true
+            api.connectWebSocket()
+            await loadAdminConsoleOverview()
+            ChatMeHaptics.success()
+            showToast("Mode Admin actif · Connecté à Équipe ChatMe (@chatme)")
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func deactivateAdminMode() async {
+        guard isAdminModeActive else { return }
+        await api.postFireAndForget("/admin-mode/deactivate", body: [:])
+
+        let restoredToken = UserDefaults.standard.string(forKey: Self.savedPersonalTokenBeforeAdminKey) ?? ""
+        UserDefaults.standard.removeObject(forKey: Self.savedPersonalTokenBeforeAdminKey)
+
+        api.disconnectWebSocket()
+        messagesByConversation = [:]
+        activeOpenConversationId = nil
+        isAdminModeActive = false
+        adminActorEmail = ""
+        adminReports = []
+        adminLogs = []
+        adminSupportTickets = []
+
+        if !restoredToken.isEmpty {
+            api.bearerToken = restoredToken
+            await refreshBootstrap()
+            api.connectWebSocket()
+            ChatMeHaptics.medium()
+            showToast("Retour sur votre compte personnel (\(me.displayName))")
+        } else {
+            await signOut()
+        }
+    }
+
+    public func loadAdminConsoleOverview() async {
+        guard isAdminModeActive else { return }
+        if let res: ChatMeAdminOverviewResponse = try? await api.getJSON("/admin/overview"), res.ok {
+            adminReports = res.reports ?? []
+            adminLogs = res.logs ?? []
+            adminSupportTickets = res.tickets ?? []
+            if let arts = res.articles {
+                newsArticles = arts
+            }
+        }
+    }
+
+    public func resolveAdminReport(reportId: Int, status: String, deleteMessage: Bool = false) async {
+        guard isAdminModeActive else { return }
+        if let res: ChatMeAdminOverviewResponse = try? await api.postJSON("/admin/reports/\(reportId)/resolve", body: [
+            "status": status,
+            "deleteMessage": deleteMessage
+        ]), res.ok {
+            adminReports = res.reports ?? []
+            adminLogs = res.logs ?? []
+            ChatMeHaptics.success()
+            showToast(status == "dismissed" ? "Signalement classé sans suite" : "Signalement traité")
+        }
+    }
+
+    public func replyAdminSupportTicket(ticketId: Int, body: String) async -> Bool {
+        guard isAdminModeActive else { return false }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        struct ReplyResp: Decodable {
+            let ok: Bool
+            let overview: ChatMeAdminOverviewResponse?
+        }
+        if let res: ReplyResp = try? await api.postJSON("/admin/support/tickets/\(ticketId)/reply", body: ["body": trimmed]),
+           res.ok {
+            if let ov = res.overview {
+                adminSupportTickets = ov.tickets ?? []
+                adminLogs = ov.logs ?? []
+            } else {
+                await loadAdminConsoleOverview()
+            }
+            ChatMeHaptics.success()
+            showToast("Réponse envoyée par Équipe ChatMe")
+            return true
         }
         return false
     }

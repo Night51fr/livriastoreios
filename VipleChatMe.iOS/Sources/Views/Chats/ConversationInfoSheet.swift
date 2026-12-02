@@ -1,6 +1,7 @@
 import SwiftUI
+import PhotosUI
 
-// MARK: - Fiche Infos Discussion, Cenelis MailRTE, Thèmes & Groupe (`ConversationInfoSheet.swift` • Swift 6)
+// MARK: - Fiche Infos Discussion, Cenelis MailRTE, Fond d'Écran, Thèmes & Groupe (`ConversationInfoSheet.swift` • Swift 6)
 
 public struct ConversationInfoSheet: View {
     @EnvironmentObject private var vm: ChatMeViewModel
@@ -11,6 +12,8 @@ public struct ConversationInfoSheet: View {
     @State private var disappearingSeconds: Int = 0
     @State private var mailRteEnabled: Bool = false
     @State private var privateRteEnabled: Bool = false
+    @State private var pickedWallpaperItem: PhotosPickerItem? = nil
+    @State private var isUploadingWallpaper: Bool = false
 
     public init(conversation: ChatMeConversation) {
         self.conversation = conversation
@@ -145,6 +148,75 @@ public struct ConversationInfoSheet: View {
                     }
                 } header: {
                     Text("Protection des échanges")
+                }
+
+                Section("Fond d'écran de la discussion") {
+                    if !currentConv.wallpaperUrl.isEmpty,
+                       let wpURL = ChatMeAPIClient.shared.resolveMediaURL(currentConv.wallpaperUrl) {
+                        HStack(spacing: 14) {
+                            AsyncImage(url: wpURL) { phase in
+                                if case .success(let img) = phase {
+                                    img.resizable().scaledToFill()
+                                } else {
+                                    Color.secondary.opacity(0.2)
+                                }
+                            }
+                            .frame(width: 62, height: 92)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                            )
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Photo d'arrière-plan active")
+                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                Text("Visible uniquement par vous dans cette discussion.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    PhotosPicker(selection: $pickedWallpaperItem, matching: .images) {
+                        HStack(spacing: 10) {
+                            if isUploadingWallpaper {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "photo.on.rectangle.angled")
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                            }
+                            Text(currentConv.wallpaperUrl.isEmpty ? "Choisir une photo d'arrière-plan" : "Changer la photo d'arrière-plan")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                    }
+                    .disabled(isUploadingWallpaper)
+                    .onChange(of: pickedWallpaperItem) { _, newItem in
+                        guard let newItem else { return }
+                        Task {
+                            isUploadingWallpaper = true
+                            if let raw = try? await newItem.loadTransferable(type: Data.self), !raw.isEmpty {
+                                #if canImport(UIKit)
+                                let jpeg = UIImage(data: raw)?.jpegData(compressionQuality: 0.86) ?? raw
+                                #else
+                                let jpeg = raw
+                                #endif
+                                await vm.uploadConversationWallpaper(imageData: jpeg, for: currentConv)
+                            }
+                            pickedWallpaperItem = nil
+                            isUploadingWallpaper = false
+                        }
+                    }
+
+                    if !currentConv.wallpaperUrl.isEmpty {
+                        Button(role: .destructive) {
+                            Task { await vm.clearConversationWallpaper(for: currentConv) }
+                        } label: {
+                            Label("Retirer le fond d'écran", systemImage: "trash")
+                        }
+                    }
                 }
 
                 Section("Couleurs de la discussion") {

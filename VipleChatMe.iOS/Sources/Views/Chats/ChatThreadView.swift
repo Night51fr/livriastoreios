@@ -328,16 +328,34 @@ public struct ChatThreadView: View {
         }
     }
 
-    // MARK: - Fond & Bandeau Cenelis MailRTE
+    // MARK: - Fond (avec Photo d'Arrière-Plan Personnalisée) & Bandeau Cenelis MailRTE
 
     private var backgroundLayer: some View {
-        ZStack {
-            ChatMePalette.screenBackground(for: colorScheme)
-            if colorScheme == .dark {
-                activeTheme.tintBackgroundColor.opacity(0.42)
-            } else {
-                activeTheme.primaryColor.opacity(0.04)
+        GeometryReader { geo in
+            ZStack {
+                ChatMePalette.screenBackground(for: colorScheme)
+                if colorScheme == .dark {
+                    activeTheme.tintBackgroundColor.opacity(0.42)
+                } else {
+                    activeTheme.primaryColor.opacity(0.04)
+                }
+
+                if let wp = conversation?.wallpaperUrl, !wp.isEmpty,
+                   let wpURL = ChatMeAPIClient.shared.resolveMediaURL(wp) {
+                    AsyncImage(url: wpURL) { phase in
+                        if case .success(let img) = phase {
+                            img.resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                                .overlay(
+                                    Color.black.opacity(colorScheme == .dark ? 0.38 : 0.16)
+                                )
+                        }
+                    }
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 

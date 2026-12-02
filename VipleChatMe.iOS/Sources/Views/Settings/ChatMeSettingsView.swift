@@ -9,6 +9,7 @@ public struct ChatMeSettingsView: View {
 
     @State private var selectedAvatarItem: PhotosPickerItem? = nil
     @State private var showingSignOutConfirm: Bool = false
+    @State private var showingAdminStoryComposer: Bool = false
     @State private var readReceipts: Bool = true
     @State private var onlineVisible: Bool = true
     @State private var locationSharing: Bool = false
@@ -60,8 +61,67 @@ public struct ChatMeSettingsView: View {
                         }
                     }
 
-                    if vm.isAdmin {
-                        Section("Administration ChatMe") {
+                    if vm.isAdminModeActive {
+                        Section {
+                            NavigationLink {
+                                AdminReportsManagementView()
+                                    .environmentObject(vm)
+                            } label: {
+                                HStack {
+                                    Label("Gérer les signalements", systemImage: "exclamationmark.shield.fill")
+                                        .foregroundStyle(ChatMePalette.dangerRed)
+                                        .fontWeight(.semibold)
+                                    Spacer()
+                                    let openCount = vm.adminReports.filter { $0.status == "open" }.count
+                                    if openCount > 0 {
+                                        Text("\(openCount)")
+                                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Capsule().fill(ChatMePalette.dangerRed.opacity(0.18)))
+                                            .foregroundStyle(ChatMePalette.dangerRed)
+                                    }
+                                }
+                            }
+
+                            NavigationLink {
+                                AdminLogsConsoleView()
+                                    .environmentObject(vm)
+                            } label: {
+                                HStack {
+                                    Label("Logs & journal de modération", systemImage: "doc.text.magnifyingglass")
+                                        .foregroundStyle(ChatMePalette.violetPulse)
+                                        .fontWeight(.semibold)
+                                    Spacer()
+                                    if !vm.adminLogs.isEmpty {
+                                        Text("\(vm.adminLogs.count)")
+                                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+
+                            NavigationLink {
+                                AdminSupportTicketsDeskView()
+                                    .environmentObject(vm)
+                            } label: {
+                                HStack {
+                                    Label("Répondre aux tickets support", systemImage: "tray.full.fill")
+                                        .foregroundStyle(ChatMePalette.aquaMint)
+                                        .fontWeight(.semibold)
+                                    Spacer()
+                                    let pendingTickets = vm.adminSupportTickets.filter { $0.status != "answered" }.count
+                                    if pendingTickets > 0 {
+                                        Text("\(pendingTickets)")
+                                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                                            .foregroundStyle(ChatMePalette.electricBlue)
+                                    }
+                                }
+                            }
+
                             NavigationLink {
                                 AdminNewsBroadcastView()
                                     .environmentObject(vm)
@@ -70,6 +130,59 @@ public struct ChatMeSettingsView: View {
                                     .foregroundStyle(ChatMePalette.electricBlue)
                                     .fontWeight(.semibold)
                             }
+
+                            Button {
+                                showingAdminStoryComposer = true
+                            } label: {
+                                Label("Publier une Story sur Équipe ChatMe", systemImage: "camera.aperture")
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                                    .fontWeight(.semibold)
+                            }
+
+                            Button(role: .destructive) {
+                                Task { await vm.deactivateAdminMode() }
+                            } label: {
+                                Label("Quitter le Mode Admin (revenir sur mon compte)", systemImage: "arrow.uturn.backward.circle.fill")
+                                    .fontWeight(.bold)
+                            }
+                        } header: {
+                            Text("Administration ChatMe (@chatme)")
+                        } footer: {
+                            if !vm.adminActorEmail.isEmpty {
+                                Text("Session administrateur ouverte par \(vm.adminActorEmail) sur le compte officiel Équipe ChatMe (@chatme).")
+                            } else {
+                                Text("Vous agissez actuellement avec le compte officiel Équipe ChatMe (@chatme).")
+                            }
+                        }
+                    } else if vm.isAdmin {
+                        Section {
+                            Button {
+                                vm.openAdminModePinBrowser()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "shield.lefthalf.filled.badge.checkmark")
+                                        .font(.system(size: 20, weight: .bold))
+                                        .foregroundStyle(ChatMePalette.electricBlue)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Mode Admin")
+                                            .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                        Text("Valider votre code PIN Cenelis Connect pour accéder à Équipe ChatMe")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if vm.isActivatingAdminMode {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: "lock.open.rotation")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(ChatMePalette.electricBlue)
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                            }
+                            .disabled(vm.isActivatingAdminMode)
                         }
                     }
 
@@ -178,21 +291,23 @@ public struct ChatMeSettingsView: View {
                         }
                     }
 
-                    Section {
-                        Button(role: .destructive) {
-                            showingSignOutConfirm = true
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
-                                    .font(.system(size: 15, weight: .bold))
-                                Spacer()
+                    if !vm.isAdminModeActive {
+                        Section {
+                            Button(role: .destructive) {
+                                showingSignOutConfirm = true
+                            } label: {
+                                HStack {
+                                    Spacer()
+                                    Label("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right")
+                                        .font(.system(size: 15, weight: .bold))
+                                    Spacer()
+                                }
                             }
+                        } footer: {
+                            Text("Viple ChatMe pour iOS · v\(ChatMeDeviceIdentity.clientMarketingVersion)")
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.top, 8)
                         }
-                    } footer: {
-                        Text("Viple ChatMe pour iOS · v\(ChatMeDeviceIdentity.clientMarketingVersion)")
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.top, 8)
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -203,6 +318,18 @@ public struct ChatMeSettingsView: View {
                 readReceipts = vm.me.readReceiptsEnabled
                 onlineVisible = vm.me.onlineVisible
                 locationSharing = vm.me.locationSharingEnabled
+            }
+            .task(id: vm.isAdminModeActive) {
+                readReceipts = vm.me.readReceiptsEnabled
+                onlineVisible = vm.me.onlineVisible
+                locationSharing = vm.me.locationSharingEnabled
+                if vm.isAdminModeActive {
+                    await vm.loadAdminConsoleOverview()
+                }
+            }
+            .fullScreenCover(isPresented: $showingAdminStoryComposer) {
+                StoryComposerSheet()
+                    .environmentObject(vm)
             }
             .onChange(of: selectedAvatarItem) { _, item in
                 guard let item else { return }
@@ -1296,5 +1423,376 @@ private struct ConnectedDevicesManagerView: View {
         .task {
             await vm.loadConnectedDevices()
         }
+    }
+}
+
+// MARK: - Vues d'Administration Mode Admin (`@chatme` : Signalements, Logs & Tickets Support)
+
+public struct AdminReportsManagementView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @State private var filterStatus: String = "open"
+
+    public init() {}
+
+    private var filteredReports: [ChatMeAdminReportItem] {
+        if filterStatus == "all" { return vm.adminReports }
+        if filterStatus == "open" { return vm.adminReports.filter { $0.status == "open" } }
+        return vm.adminReports.filter { $0.status != "open" }
+    }
+
+    public var body: some View {
+        List {
+            Section {
+                Picker("Filtre", selection: $filterStatus) {
+                    Text("À traiter (\(vm.adminReports.filter { $0.status == "open" }.count))").tag("open")
+                    Text("Traités").tag("resolved")
+                    Text("Tous (\(vm.adminReports.count))").tag("all")
+                }
+                .pickerStyle(.segmented)
+            }
+
+            if filteredReports.isEmpty {
+                Section {
+                    VStack(spacing: 10) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 34))
+                            .foregroundStyle(ChatMePalette.onlineGreen)
+                        Text(filterStatus == "open" ? "Aucun signalement en attente" : "Aucun signalement dans cette catégorie")
+                            .font(.system(size: 15, weight: .bold))
+                        Text("Les signalements envoyés par les utilisateurs apparaissent ici en temps réel.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+                }
+            } else {
+                ForEach(filteredReports) { rep in
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text(rep.category.uppercased())
+                                    .font(.system(size: 11, weight: .black, design: .rounded))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Capsule().fill(
+                                            rep.status == "open"
+                                                ? ChatMePalette.dangerRed.opacity(0.16)
+                                                : ChatMePalette.onlineGreen.opacity(0.16)
+                                        )
+                                    )
+                                    .foregroundStyle(rep.status == "open" ? ChatMePalette.dangerRed : ChatMePalette.onlineGreen)
+
+                                Spacer()
+
+                                Text(ChatMeDateFormatter.shortRelativeTime(from: rep.createdAtUtc))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if let target = rep.reportedUser {
+                                HStack(spacing: 10) {
+                                    ChatMeAvatarView(
+                                        name: target.displayName,
+                                        avatarUrl: target.avatarUrl,
+                                        colorHex: target.avatarColor,
+                                        size: 36
+                                    )
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("Compte signalé : \(target.displayName)")
+                                            .font(.system(size: 14.5, weight: .bold))
+                                        Text("@\(target.handle) · \(target.vipleMail)")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+
+                            if let reporter = rep.reporter {
+                                Text("Signalé par \(reporter.displayName) (@\(reporter.handle))")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if !rep.details.isEmpty {
+                                Text(rep.details)
+                                    .font(.system(size: 14))
+                            }
+
+                            if !rep.messagePreview.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Contenu du message signalé")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                    Text(rep.messagePreview)
+                                        .font(.system(size: 13.5))
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.secondary.opacity(0.1)))
+                            }
+
+                            if rep.status == "open" {
+                                HStack(spacing: 10) {
+                                    Button {
+                                        Task { await vm.resolveAdminReport(reportId: rep.id, status: "reviewed", deleteMessage: false) }
+                                    } label: {
+                                        Label("Traiter", systemImage: "checkmark.circle.fill")
+                                            .font(.system(size: 12.5, weight: .bold))
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(ChatMePalette.electricBlue)
+
+                                    if rep.messageId != nil {
+                                        Button(role: .destructive) {
+                                            Task { await vm.resolveAdminReport(reportId: rep.id, status: "action_taken", deleteMessage: true) }
+                                        } label: {
+                                            Label("Suppr. message", systemImage: "trash.fill")
+                                                .font(.system(size: 12.5, weight: .bold))
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+
+                                    Button {
+                                        Task { await vm.resolveAdminReport(reportId: rep.id, status: "dismissed", deleteMessage: false) }
+                                    } label: {
+                                        Text("Classer")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                                .padding(.top, 4)
+                            } else {
+                                Text("Statut : \(rep.status == "dismissed" ? "Classé sans suite" : "Traité par la modération")")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(ChatMePalette.onlineGreen)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Signalements")
+        .refreshable {
+            await vm.loadAdminConsoleOverview()
+        }
+        .task {
+            await vm.loadAdminConsoleOverview()
+        }
+    }
+}
+
+public struct AdminLogsConsoleView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @State private var searchQuery: String = ""
+
+    public init() {}
+
+    private var filteredLogs: [ChatMeAdminLogItem] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return vm.adminLogs }
+        return vm.adminLogs.filter {
+            $0.action.lowercased().contains(q) ||
+            $0.actorEmail.lowercased().contains(q) ||
+            $0.actorName.lowercased().contains(q) ||
+            $0.targetLabel.lowercased().contains(q) ||
+            $0.details.lowercased().contains(q)
+        }
+    }
+
+    public var body: some View {
+        List {
+            if filteredLogs.isEmpty {
+                Text("Aucune entrée de log pour le moment.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(filteredLogs) { log in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(log.action)
+                                .font(.system(size: 12, weight: .black, design: .monospaced))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(ChatMePalette.violetPulse.opacity(0.16)))
+                                .foregroundStyle(ChatMePalette.violetPulse)
+                            Spacer()
+                            Text(ChatMeDateFormatter.shortRelativeTime(from: log.createdAtUtc))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if !log.targetLabel.isEmpty {
+                            Text(log.targetLabel)
+                                .font(.system(size: 14, weight: .bold))
+                        }
+
+                        if !log.details.isEmpty {
+                            Text(log.details)
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Text("Par \(log.actorName.isEmpty ? log.actorEmail : "\(log.actorName) (\(log.actorEmail))")")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .navigationTitle("Logs Admin")
+        .searchable(text: $searchQuery, prompt: "Filtrer par action, admin ou cible…")
+        .refreshable {
+            await vm.loadAdminConsoleOverview()
+        }
+        .task {
+            await vm.loadAdminConsoleOverview()
+        }
+    }
+}
+
+public struct AdminSupportTicketsDeskView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+
+    public init() {}
+
+    public var body: some View {
+        List {
+            if vm.adminSupportTickets.isEmpty {
+                Text("Aucun ticket support enregistré.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(vm.adminSupportTickets) { ticket in
+                    NavigationLink {
+                        AdminSupportTicketReplyView(ticket: ticket)
+                            .environmentObject(vm)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(ticket.subject)
+                                    .font(.system(size: 15, weight: .bold))
+                                Spacer()
+                                Text(ticket.status == "answered" ? "Répondu" : "À répondre")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Capsule().fill(
+                                            ticket.status == "answered"
+                                                ? ChatMePalette.onlineGreen.opacity(0.18)
+                                                : ChatMePalette.dangerRed.opacity(0.16)
+                                        )
+                                    )
+                                    .foregroundStyle(ticket.status == "answered" ? ChatMePalette.onlineGreen : ChatMePalette.dangerRed)
+                            }
+
+                            if let u = ticket.user {
+                                Text("\(u.displayName) (@\(u.handle)) · \(ticket.category)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                            }
+
+                            if let last = ticket.messages.last {
+                                Text(last.body)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Tickets Support")
+        .refreshable {
+            await vm.loadAdminConsoleOverview()
+        }
+        .task {
+            await vm.loadAdminConsoleOverview()
+        }
+    }
+}
+
+private struct AdminSupportTicketReplyView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    let ticket: ChatMeAdminTicketItem
+    @State private var replyBody: String = ""
+    @State private var isSending: Bool = false
+
+    private var liveTicket: ChatMeAdminTicketItem {
+        vm.adminSupportTickets.first(where: { $0.id == ticket.id }) ?? ticket
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            List {
+                if let u = liveTicket.user {
+                    Section("Utilisateur") {
+                        HStack(spacing: 10) {
+                            ChatMeAvatarView(name: u.displayName, avatarUrl: u.avatarUrl, colorHex: u.avatarColor, size: 38)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(u.displayName).font(.system(size: 14.5, weight: .bold))
+                                Text("@\(u.handle) · \(u.vipleMail)").font(.system(size: 12)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                Section(liveTicket.category) {
+                    ForEach(liveTicket.messages) { msg in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(msg.senderRole == "support" ? "Équipe ChatMe (@chatme)" : msg.senderName)
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(msg.senderRole == "support" ? ChatMePalette.aquaMint : ChatMePalette.electricBlue)
+                                Spacer()
+                                Text(ChatMeDateFormatter.shortRelativeTime(from: msg.createdAtUtc))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(msg.body)
+                                .font(.system(size: 14.5))
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                TextField("Répondre en tant qu'Équipe ChatMe…", text: $replyBody, axis: .vertical)
+                    .lineLimit(1...5)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.12)))
+
+                Button {
+                    let text = replyBody.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+                    isSending = true
+                    Task {
+                        let ok = await vm.replyAdminSupportTicket(ticketId: liveTicket.id, body: text)
+                        isSending = false
+                        if ok { replyBody = "" }
+                    }
+                } label: {
+                    if isSending {
+                        ProgressView()
+                            .frame(width: 38, height: 38)
+                    } else {
+                        Image(systemName: "paperplane.fill")
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(ChatMePalette.electricBlue))
+                    }
+                }
+                .disabled(isSending || replyBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(12)
+        }
+        .navigationTitle(liveTicket.subject)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -5,9 +5,8 @@ import Foundation
 import UIKit
 #endif
 
-// MARK: - Intégration Native iOS CallKit (`ChatMeCallKitManager.swift` • Swift 6)
-// Permet à Viple ChatMe de sonner exactement comme un vrai appel iPhone (écran natif, sonnerie système,
-// vibration, Dynamic Island, maintien audio écran verrouillé et boutons Accepter / Refuser / Muet synchronisés).
+// MARK: - Intégration Native iOS CallKit + PushKit VoIP (`ChatMeCallKitManager.swift` • Swift 6)
+// Affiche le vrai écran d'appel plein écran iOS même lorsque l'iPhone est verrouillé (comme Snapchat / WhatsApp / FaceTime).
 
 @MainActor
 public final class ChatMeCallKitManager: NSObject {
@@ -24,6 +23,7 @@ public final class ChatMeCallKitManager: NSObject {
     private var callIdByUuid: [UUID: String] = [:]
     private var incomingPendingAnswerCallIds: Set<String> = []
     private var callKitRingingCallIds: Set<String> = []
+    private var ringingMonitorTasks: [String: Task<Void, Never>] = [:]
 
     private override init() {
         let config = CXProviderConfiguration()
@@ -45,6 +45,98 @@ public final class ChatMeCallKitManager: NSObject {
 
     public func isCallKitHandlingRingtone(for callId: String) -> Bool {
         callKitRingingCallIds.contains(callId)
+    }
+
+    /// Appelé de manière synchrone dès la réception d'un Push VoIP PushKit (écran verrouillé ou app fermée).
+    /// Respecte l'obligation stricte d'Apple d'appeler `reportNewIncomingCall` avant la fin du callback PushKit.
+    public func reportIncomingVoipPush(
+        payload: [AnyHashable: Any],
+        completion: @escaping @Sendable () -> Void
+    ) {
+        let rawCallId = (payload["callId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let callId = rawCallId.isEmpty ? UUID().uuidString : rawCallId
+        let convId = (payload["conversationId"] as? Int)
+            ?? (payload["conversationId"] as? String).flatMap(Int.init)
+            ?? 0
+        let callerId = (payload["callerId"] as? Int)
+            ?? (payload["callerId"] as? String).flatMap(Int.init)
+            ?? 0
+        let callerName = (payload["callerName"] as? String) ?? "Contact ChatMe"
+        let callerHandle = (payload["callerHandle"] as? String) ?? ""
+        let callerAvatar = (payload["callerAvatarUrl"] as? String) ?? ""
+        let isVideo = (payload["isVideo"] as? Bool)
+            ?? ((payload["isVideo"] as? Int) == 1)
+            ?? ((payload["isVideo"] as? String) == "true")
+        let roomCode = (payload["visioRoomCode"] as? String) ?? ""
+        let relayUrl = (payload["visioRelayWsUrl"] as? String)
+            ?? (roomCode.isEmpty ? "" : "wss://chatme.viplenetwork.com/ws/visio?room=\(roomCode)&mode=\(isVideo ? "video" : "audio")")
+
+        let callerUser = ChatMeUser(
+            id: callerId,
+            handle: callerHandle,
+            displayName: callerName,
+            avatarUrl: callerAvatar,
+            isOnline: true,
+            usesChatMe: true
+        )
+
+        let callRecord = ChatMeCallRecord(
+            id: callId,
+            conversationId: convId,
+            peer: callerUser,
+            caller: callerUser,
+            callee: ChatMeViewModel.shared.me,
+            isOutgoing: false,
+            isVideo: isVideo,
+            status: "ringing",
+            visioRoomCode: roomCode,
+            visioRelayWsUrl: relayUrl,
+            startedAtUtc: ISO8601DateFormatter().string(from: Date()),
+            durationSeconds: 0
+        )
+
+        if ChatMeViewModel.shared.activeCall == nil || ChatMeViewModel.shared.activeCall?.id == callId {
+            ChatMeViewModel.shared.activeCall = callRecord
+        }
+
+        if let existingUuid = uuidByCallId[callId] {
+            let upd = CXCallUpdate()
+            upd.localizedCallerName = callerName
+            upd.hasVideo = isVideo
+            provider.reportCall(with: existingUuid, updated: upd)
+            completion()
+            return
+        }
+
+        let uuid = UUID()
+        uuidByCallId[callId] = uuid
+        callIdByUuid[uuid] = callId
+        incomingPendingAnswerCallIds.insert(callId)
+        callKitRingingCallIds.insert(callId)
+
+        let handleStr = !callerHandle.isEmpty ? "@\(callerHandle)" : callerName
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: handleStr)
+        update.localizedCallerName = callerName
+        update.hasVideo = isVideo
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsHolding = false
+        update.supportsDTMF = false
+
+        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+            completion()
+            Task { @MainActor in
+                if error != nil {
+                    self?.callKitRingingCallIds.remove(callId)
+                    if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
+                        ChatMeCallTonePlayer.shared.playIncomingRingtone()
+                    }
+                } else {
+                    self?.startRingingStateWatcher(callId: callId)
+                }
+            }
+        }
     }
 
     /// Signale un appel entrant au système iOS (affiche l'écran natif d'appel + vraie sonnerie iPhone).
@@ -72,13 +164,39 @@ public final class ChatMeCallKitManager: NSObject {
         update.supportsDTMF = false
 
         callKitRingingCallIds.insert(callId)
-        provider.reportNewIncomingCall(with: uuid, update: update) { error in
-            if error != nil {
-                Task { @MainActor in
-                    self.callKitRingingCallIds.remove(callId)
-                    // Repli automatique sur notre sonnerie synthétisée si CallKit est indisponible (ex. Simulateur)
+        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+            Task { @MainActor in
+                if error != nil {
+                    self?.callKitRingingCallIds.remove(callId)
                     if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
                         ChatMeCallTonePlayer.shared.playIncomingRingtone()
+                    }
+                } else {
+                    self?.startRingingStateWatcher(callId: callId)
+                }
+            }
+        }
+    }
+
+    /// Surveille en arrière-plan pendant la sonnerie si l'appelant raccroche avant réponse afin de couper CallKit immédiatement.
+    private func startRingingStateWatcher(callId: String) {
+        ringingMonitorTasks[callId]?.cancel()
+        ringingMonitorTasks[callId] = Task { @MainActor [weak self] in
+            ChatMeAPIClient.shared.ensureWebSocketConnected()
+            for _ in 0..<32 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard self.callKitRingingCallIds.contains(callId) else { return }
+
+                if let res: ChatMeStartCallResponse = try? await ChatMeAPIClient.shared.getJSON("/calls/active", queryItems: [
+                    URLQueryItem(name: "callId", value: callId)
+                ]), res.ok {
+                    if res.call == nil {
+                        self.endCall(callId: callId, remoteEnded: true)
+                        if ChatMeViewModel.shared.activeCall?.id == callId {
+                            ChatMeViewModel.shared.activeCall = nil
+                        }
+                        return
                     }
                 }
             }
@@ -120,6 +238,7 @@ public final class ChatMeCallKitManager: NSObject {
 
     /// Synchronise l'état « connecté » côté CallKit (quand le correspondant décroche ou que l'utilisateur accepte dans l'app).
     public func markCallConnected(callId: String, isOutgoing: Bool) {
+        ringingMonitorTasks.removeValue(forKey: callId)?.cancel()
         callKitRingingCallIds.remove(callId)
         incomingPendingAnswerCallIds.remove(callId)
         guard let uuid = uuidByCallId[callId] else { return }
@@ -133,6 +252,7 @@ public final class ChatMeCallKitManager: NSObject {
 
     /// Termine ou annule un appel côté CallKit (arrête immédiatement la sonnerie système).
     public func endCall(callId: String, remoteEnded: Bool = false) {
+        ringingMonitorTasks.removeValue(forKey: callId)?.cancel()
         callKitRingingCallIds.remove(callId)
         incomingPendingAnswerCallIds.remove(callId)
         guard let uuid = uuidByCallId.removeValue(forKey: callId) else { return }
@@ -153,6 +273,8 @@ public final class ChatMeCallKitManager: NSObject {
     }
 
     private func handleReset() {
+        for (_, t) in ringingMonitorTasks { t.cancel() }
+        ringingMonitorTasks.removeAll()
         uuidByCallId.removeAll()
         callIdByUuid.removeAll()
         incomingPendingAnswerCallIds.removeAll()
@@ -162,6 +284,7 @@ public final class ChatMeCallKitManager: NSObject {
 
     private func handleAnswer(uuid: UUID) {
         guard let callId = callIdByUuid[uuid] else { return }
+        ringingMonitorTasks.removeValue(forKey: callId)?.cancel()
         callKitRingingCallIds.remove(callId)
         incomingPendingAnswerCallIds.remove(callId)
         ChatMeCallTonePlayer.shared.stop()
@@ -170,6 +293,7 @@ public final class ChatMeCallKitManager: NSObject {
 
     private func handleEnd(uuid: UUID) {
         guard let callId = callIdByUuid.removeValue(forKey: uuid) else { return }
+        ringingMonitorTasks.removeValue(forKey: callId)?.cancel()
         uuidByCallId.removeValue(forKey: callId)
         callKitRingingCallIds.remove(callId)
         let wasUnansweredIncoming = incomingPendingAnswerCallIds.remove(callId) != nil

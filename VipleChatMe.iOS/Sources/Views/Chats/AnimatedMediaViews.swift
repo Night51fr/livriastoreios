@@ -207,7 +207,7 @@ public struct GifPickerSheet: View {
     @State private var query: String = ""
     @State private var pickedGifItem: PhotosPickerItem? = nil
 
-    private let quickCategories = ["Tendances", "Bonjour", "Bravo", "Rire", "Fête", "Amour", "Pouce"]
+    private let quickCategories = ["Tendances", "Humour", "Amour", "Fête", "Réactions", "Surprise", "Émotions", "Animaux", "Quotidien", "Gaming"]
 
     public init(conversationId: Int, replyToId: Int? = nil) {
         self.conversationId = conversationId

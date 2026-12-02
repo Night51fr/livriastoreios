@@ -148,24 +148,39 @@ public struct UserProfileDetailView: View {
                 }
             }
 
-            // Badge d'utilisation de ChatMe demandé
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: profile.usesChatMe ? "bubble.left.and.bubble.right.fill" : "person.crop.circle.badge.clock")
-                        .font(.system(size: 11.5, weight: .bold))
-                    Text(profile.usesChatMe ? "Utilise ChatMe" : "Pas encore connecté sur ChatMe")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule().fill(
-                        profile.usesChatMe
-                            ? ChatMePalette.onlineGreen.opacity(0.16)
-                            : ChatMePalette.subtleFill(for: colorScheme)
+            // Badges certifié & d'utilisation de ChatMe
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    if profile.isVerified {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text(profile.handle == "chatme" ? "Compte officiel certifié" : "Compte certifié")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                        .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+
+                    HStack(spacing: 5) {
+                        Image(systemName: profile.usesChatMe ? "bubble.left.and.bubble.right.fill" : "person.crop.circle.badge.clock")
+                            .font(.system(size: 11.5, weight: .bold))
+                        Text(profile.usesChatMe ? "Utilise ChatMe" : "Pas encore connecté sur ChatMe")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule().fill(
+                            profile.usesChatMe
+                                ? ChatMePalette.onlineGreen.opacity(0.16)
+                                : ChatMePalette.subtleFill(for: colorScheme)
+                        )
                     )
-                )
-                .foregroundStyle(profile.usesChatMe ? ChatMePalette.onlineGreen : .secondary)
+                    .foregroundStyle(profile.usesChatMe ? ChatMePalette.onlineGreen : .secondary)
+                }
 
                 if !profile.moodText.isEmpty || !profile.noteText.isEmpty {
                     Text(profile.noteText.isEmpty ? "\(profile.moodEmoji) \(profile.moodText)" : profile.noteText)

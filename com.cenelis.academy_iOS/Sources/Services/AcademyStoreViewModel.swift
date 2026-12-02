@@ -177,6 +177,9 @@ public final class AcademyStoreViewModel: ObservableObject {
     private var pinPollingTask: Task<Void, Never>?
     private var hasAutoOpenedPinInCurrentGateEntry: Bool = false
     private var isProcessingIncomingHandoff: Bool = false
+    private var isCompletingPinUnlock: Bool = false
+    private var lastLaunchedPinNonce: String = ""
+    private var lastHandledSSOToken: String = ""
     private var pendingDeepLinkItems: [String: String]? = nil
 
     public var requiresCGUAcceptance: Bool {
@@ -466,14 +469,27 @@ public final class AcademyStoreViewModel: ObservableObject {
             return
         }
 
+        lastLaunchedPinNonce = nonce
         activePinSafariItem = PinSafariLaunchItem(url: url, nonce: nonce)
         startPinVerificationWatcher(nonce: nonce)
     }
 
-    public func handlePinSafariDismissedByUser() {
+    public func handlePinSafariDismissedByUser() async {
+        let nonceToVerify = activePinSafariItem?.nonce ?? lastLaunchedPinNonce
         pinPollingTask?.cancel()
         activePinSafariItem = nil
-        if !isPinVerifiedForCurrentLaunch {
+
+        guard !isPinVerifiedForCurrentLaunch, !isCompletingPinUnlock else { return }
+
+        // Vérifier une dernière fois côté serveur au cas où l'utilisateur vient tout juste de valider son PIN
+        if !nonceToVerify.isEmpty, !mobileToken.isEmpty,
+           let status = await AcademyAPIClient.shared.checkPinLaunchStatus(nonce: nonceToVerify, token: mobileToken),
+           status.verified, let proof = status.proof, !proof.isEmpty {
+            await completePinUnlockForCurrentLaunch()
+            return
+        }
+
+        if !isPinVerifiedForCurrentLaunch && !isCompletingPinUnlock {
             pinGateMessage = "La validation de votre code PIN sur la page Cenelis Connect est requise à chaque ouverture de l'application pour accéder à Cenelis Academy."
         }
     }
@@ -482,7 +498,7 @@ public final class AcademyStoreViewModel: ObservableObject {
         let token = mobileToken
         pinPollingTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 400_000_000)
+                try? await Task.sleep(nanoseconds: 350_000_000)
                 guard !Task.isCancelled, let self else { return }
                 guard self.activePinSafariItem?.nonce == nonce else { return }
 
@@ -502,18 +518,36 @@ public final class AcademyStoreViewModel: ObservableObject {
     }
 
     private func completePinUnlockForCurrentLaunch() async {
-        guard !isPinVerifiedForCurrentLaunch else { return }
+        guard !isPinVerifiedForCurrentLaunch, !isCompletingPinUnlock else { return }
+        isCompletingPinUnlock = true
+        defer { isCompletingPinUnlock = false }
+
         pinPollingTask?.cancel()
+        pinGateMessage = nil
         AcademyHaptics.success()
 
-        // Ferme automatiquement la page Safari In-App Cenelis Connect PIN et déverrouille l'accès !
-        activePinSafariItem = nil
-        pinGateMessage = nil
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.84)) {
-            isPinVerifiedForCurrentLaunch = true
+        // Précharger immédiatement le cache local éventuel pour un affichage instantané
+        if catalog.courses.isEmpty, let cachedCat = AcademyAPIClient.shared.loadCachedBootstrap() {
+            catalog = hydrateBubblesIfNeeded(cachedCat)
         }
 
-        await refreshCatalogAndSync(silent: false)
+        // Lancer le téléchargement du référentiel en parallèle pendant que Safari In-App se referme proprement
+        let bootstrapTask = Task { @MainActor [weak self] in
+            await self?.refreshCatalogAndSync(silent: false)
+        }
+
+        // 1. Fermer d'abord SFSafariViewController et laisser UIKit terminer l'animation de fermeture (évite tout écran vide sur iOS 18+/27)
+        let hadOpenCover = (activePinSafariItem != nil)
+        activePinSafariItem = nil
+        if hadOpenCover {
+            try? await Task.sleep(nanoseconds: 360_000_000)
+        }
+
+        // 2. Basculer vers l'interface principale Cenelis Academy sans conflit de transition modale
+        isPinVerifiedForCurrentLaunch = true
+
+        // 3. Finaliser la synchronisation cloud et la navigation éventuelle
+        await bootstrapTask.value
         if let deferred = pendingDeepLinkItems {
             pendingDeepLinkItems = nil
             applyDeepLinkNavigation(items: deferred)
@@ -690,6 +724,10 @@ public final class AcademyStoreViewModel: ObservableObject {
             AcademyHaptics.warning()
             return
         }
+        guard token != lastHandledSSOToken else {
+            return
+        }
+        lastHandledSSOToken = token
 
         let previousEmail = self.learner.email
         let email = items["email"] ?? ""
@@ -744,6 +782,8 @@ public final class AcademyStoreViewModel: ObservableObject {
         activePinSafariItem = nil
         isPinVerifiedForCurrentLaunch = false
         hasAutoOpenedPinInCurrentGateEntry = false
+        lastLaunchedPinNonce = ""
+        lastHandledSSOToken = ""
         mobileToken = ""
         learner = AcademyLearnerProfile()
         serverCguAcceptance = nil

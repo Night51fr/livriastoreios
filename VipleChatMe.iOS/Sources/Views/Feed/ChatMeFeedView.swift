@@ -360,12 +360,17 @@ public struct ChatMeFeedView: View {
 
                 Spacer()
 
-                if post.canDelete || vm.isAdmin {
+                if post.canDelete || vm.isAdminModeActive {
                     Menu {
                         Button(role: .destructive) {
                             Task { await vm.deleteFeedPost(postId: post.id) }
                         } label: {
-                            Label("Supprimer la publication", systemImage: "trash")
+                            Label(
+                                vm.isAdminModeActive && !post.canDelete
+                                    ? "Supprimer (Modération Mode Admin)"
+                                    : "Supprimer ma publication",
+                                systemImage: "trash"
+                            )
                         }
                     } label: {
                         Image(systemName: "ellipsis")

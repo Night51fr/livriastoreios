@@ -18,34 +18,40 @@ public struct AcademySecurityRootContainerView: View {
     }
 
     public var body: some View {
-        ZStack {
-            switch vm.activeSecurityGate {
-            case .booting:
-                AcademyLaunchSplashView()
-                    .transition(.opacity)
-
-            case .loginRequired:
-                AcademyMandatoryLoginGateView(vm: vm)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
-
-            case .permissionDenied:
-                AcademyPermissionDeniedGateView(vm: vm)
-                    .transition(.opacity)
-
-            case .cguAcceptanceRequired:
-                AcademyCGUAcceptanceGateView(vm: vm)
-                    .transition(.opacity)
-
-            case .pinVerificationRequired:
-                AcademyPinLaunchGateView(vm: vm)
-                    .transition(.opacity)
-
-            case .unlocked:
+        Group {
+            if vm.activeSecurityGate == .unlocked {
                 MainAcademyTabView(vm: vm)
-                    .transition(.opacity)
+                    .id("academy-unlocked-shell")
+            } else {
+                ZStack {
+                    switch vm.activeSecurityGate {
+                    case .booting:
+                        AcademyLaunchSplashView()
+                            .transition(.opacity)
+
+                    case .loginRequired:
+                        AcademyMandatoryLoginGateView(vm: vm)
+                            .transition(.opacity)
+
+                    case .permissionDenied:
+                        AcademyPermissionDeniedGateView(vm: vm)
+                            .transition(.opacity)
+
+                    case .cguAcceptanceRequired:
+                        AcademyCGUAcceptanceGateView(vm: vm)
+                            .transition(.opacity)
+
+                    case .pinVerificationRequired:
+                        AcademyPinLaunchGateView(vm: vm)
+                            .transition(.opacity)
+
+                    case .unlocked:
+                        MainAcademyTabView(vm: vm)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.25), value: vm.activeSecurityGate)
             }
         }
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: vm.activeSecurityGate)
         .onChange(of: vm.activeSecurityGate) { _, newGate in
             if newGate == .pinVerificationRequired {
                 vm.triggerAutoPinIfNeeded()
@@ -53,11 +59,15 @@ public struct AcademySecurityRootContainerView: View {
         }
         #if canImport(SafariServices)
         .fullScreenCover(item: $vm.activePinSafariItem, onDismiss: {
-            vm.handlePinSafariDismissedByUser()
+            Task { @MainActor in
+                await vm.handlePinSafariDismissedByUser()
+            }
         }) { item in
             let viewModel = vm
             CenelisConnectInAppSafariView(url: item.url) {
-                viewModel.handlePinSafariDismissedByUser()
+                Task { @MainActor in
+                    await viewModel.handlePinSafariDismissedByUser()
+                }
             }
             .ignoresSafeArea()
         }

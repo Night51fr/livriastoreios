@@ -205,8 +205,25 @@ public struct HomeHubView: View {
                 .foregroundStyle(AcademyPalette.pine)
             }
 
-            ForEach(vm.visibleHomeCourses) { course in
-                CourseSummaryRowCard(course: course, vm: vm)
+            if vm.catalog.courses.isEmpty && vm.isSyncing {
+                HStack(spacing: 12) {
+                    ProgressView()
+                        .tint(AcademyPalette.pine)
+                    Text("Chargement de vos parcours Cenelis Academy…")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AcademyPalette.inkSecondary)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(AcademyPalette.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(AcademyPalette.border, lineWidth: 1))
+                )
+            } else {
+                ForEach(vm.visibleHomeCourses) { course in
+                    CourseSummaryRowCard(course: course, vm: vm)
+                }
             }
         }
     }

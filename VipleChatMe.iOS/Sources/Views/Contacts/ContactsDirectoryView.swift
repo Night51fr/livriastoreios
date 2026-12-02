@@ -177,8 +177,15 @@ public struct ContactsDirectoryView: View {
                         isOnline: user.isOnline
                     )
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(user.displayName)
-                            .font(.system(size: 15, weight: .semibold))
+                        HStack(spacing: 4) {
+                            Text(user.displayName)
+                                .font(.system(size: 15, weight: .semibold))
+                            if user.isVerified {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                            }
+                        }
                         HStack(spacing: 5) {
                             Text("@\(user.handle)")
                                 .font(.system(size: 12))

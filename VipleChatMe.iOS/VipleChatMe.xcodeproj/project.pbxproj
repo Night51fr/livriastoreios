@@ -156,7 +156,8 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = VipleChatMe.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 10;
+				DEVELOPMENT_TEAM = GA6J42T578;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Viple ChatMe";
@@ -167,7 +168,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2026.11.1;
+				MARKETING_VERSION = 2026.12.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.viplenetwork.chatme;
 				PRODUCT_NAME = "VipleChatMe";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -185,7 +186,8 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = VipleChatMe.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 10;
+				DEVELOPMENT_TEAM = GA6J42T578;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Viple ChatMe";
@@ -196,7 +198,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2026.11.1;
+				MARKETING_VERSION = 2026.12.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.viplenetwork.chatme;
 				PRODUCT_NAME = "VipleChatMe";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

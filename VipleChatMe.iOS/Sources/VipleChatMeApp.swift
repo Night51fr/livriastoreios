@@ -11,6 +11,7 @@ public final class VipleChatMeAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        ChatMeNotificationManager.shared.configureVoipPushRegistryIfNeeded()
         ChatMeBackgroundScheduler.registerBackgroundRefresh()
         ChatMeBackgroundScheduler.scheduleNextRefresh()
         return true
@@ -90,6 +91,11 @@ public struct VipleChatMeApp: App {
                 }
                 .task {
                     await vm.bootstrapInitialSession()
+                }
+                .onOpenURL { url in
+                    Task { @MainActor in
+                        await vm.handleIncomingDeepLinkURL(url)
+                    }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {

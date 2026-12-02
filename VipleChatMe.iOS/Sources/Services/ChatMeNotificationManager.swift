@@ -1,6 +1,9 @@
 import Foundation
 import UserNotifications
 import Combine
+#if canImport(PushKit)
+@preconcurrency import PushKit
+#endif
 #if canImport(UIKit)
 import UIKit
 import BackgroundTasks
@@ -137,6 +140,7 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
 
     @Published public private(set) var authorizationGranted: Bool = false
     @Published public private(set) var apnsHexToken: String = ""
+    @Published public private(set) var voipHexToken: String = ""
     @Published public var pendingConversationDeepLinkId: Int? = nil
     @Published public var pendingConversationDeepLinkNonce: Int = 0
     @Published public var pendingIncomingCallId: String? = nil
@@ -149,10 +153,15 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
 
     private static let lastSeenNotifIdKey = "viple.chatme.notif.lastMessageId.v1"
     private static let savedApnsHexKey = "viple.chatme.notif.apnsHexToken.v1"
+    private static let savedVoipHexKey = "viple.chatme.notif.voipHexToken.v1"
     nonisolated fileprivate static let dedup = ChatMeNotifDedupState()
+    #if canImport(PushKit)
+    private var voipRegistry: PKPushRegistry? = nil
+    #endif
 
     public override init() {
         self.apnsHexToken = UserDefaults.standard.string(forKey: Self.savedApnsHexKey) ?? ""
+        self.voipHexToken = UserDefaults.standard.string(forKey: Self.savedVoipHexKey) ?? ""
         super.init()
         let center = UNUserNotificationCenter.current()
         center.delegate = self
@@ -173,6 +182,20 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
             options: [.customDismissAction]
         )
         center.setNotificationCategories([callCategory])
+        configureVoipPushRegistryIfNeeded()
+    }
+
+    public func configureVoipPushRegistryIfNeeded() {
+        #if canImport(PushKit)
+        guard voipRegistry == nil else { return }
+        let registry = PKPushRegistry(queue: .main)
+        registry.delegate = self
+        registry.desiredPushTypes = [.voIP]
+        self.voipRegistry = registry
+        if let existingData = registry.pushToken(for: .voIP) {
+            didReceiveVoipPushToken(existingData)
+        }
+        #endif
     }
 
     public func setActiveVisibleConversation(_ conversationId: Int?) {
@@ -180,6 +203,7 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
     }
 
     public func requestPermissionsAndRegisterAPNs() async {
+        configureVoipPushRegistryIfNeeded()
         let center = UNUserNotificationCenter.current()
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         self.authorizationGranted = granted
@@ -188,6 +212,7 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
             UIApplication.shared.registerForRemoteNotifications()
         }
         #endif
+        await syncPushAndVoipTokensToServer()
     }
 
     public func didReceiveAPNsDeviceToken(_ tokenData: Data) {
@@ -195,11 +220,33 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
         self.apnsHexToken = hex
         UserDefaults.standard.set(hex, forKey: Self.savedApnsHexKey)
         Task { @MainActor in
-            await ChatMeAPIClient.shared.postFireAndForget("/devices/push-token", body: [
-                "deviceId": ChatMeDeviceIdentity.resolvedDeviceId(),
-                "pushToken": hex
-            ])
+            await self.syncPushAndVoipTokensToServer()
         }
+    }
+
+    public func didReceiveVoipPushToken(_ tokenData: Data) {
+        let hex = tokenData.map { String(format: "%02x", $0) }.joined()
+        guard !hex.isEmpty else { return }
+        self.voipHexToken = hex
+        UserDefaults.standard.set(hex, forKey: Self.savedVoipHexKey)
+        Task { @MainActor in
+            await self.syncPushAndVoipTokensToServer()
+        }
+    }
+
+    public func syncPushAndVoipTokensToServer() async {
+        guard let bearer = ChatMeAPIClient.shared.bearerToken, !bearer.isEmpty else { return }
+        guard !apnsHexToken.isEmpty || !voipHexToken.isEmpty else { return }
+        var body: [String: Any] = [
+            "deviceId": ChatMeDeviceIdentity.resolvedDeviceId()
+        ]
+        if !apnsHexToken.isEmpty {
+            body["pushToken"] = apnsHexToken
+        }
+        if !voipHexToken.isEmpty {
+            body["voipToken"] = voipHexToken
+        }
+        await ChatMeAPIClient.shared.postFireAndForget("/devices/push-token", body: body)
     }
 
     public func syncMissedNotificationsInBackground() async {
@@ -374,3 +421,53 @@ extension ChatMeNotificationManager: UNUserNotificationCenterDelegate {
         completionHandler()
     }
 }
+
+#if canImport(PushKit)
+extension ChatMeNotificationManager: PKPushRegistryDelegate {
+    nonisolated public func pushRegistry(
+        _ registry: PKPushRegistry,
+        didUpdate pushCredentials: PKPushCredentials,
+        for type: PKPushType
+    ) {
+        guard type == .voIP else { return }
+        let data = pushCredentials.token
+        Task { @MainActor in
+            ChatMeNotificationManager.shared.didReceiveVoipPushToken(data)
+        }
+    }
+
+    nonisolated public func pushRegistry(
+        _ registry: PKPushRegistry,
+        didInvalidatePushTokenFor type: PKPushType
+    ) {}
+
+    nonisolated public func pushRegistry(
+        _ registry: PKPushRegistry,
+        didReceiveIncomingPushWith payload: PKPushPayload,
+        for type: PKPushType,
+        completion: @escaping () -> Void
+    ) {
+        guard type == .voIP else {
+            completion()
+            return
+        }
+        let dict = payload.dictionaryPayload
+        let sendableCompletion: @Sendable () -> Void = {
+            DispatchQueue.main.async {
+                completion()
+            }
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                ChatMeCallKitManager.shared.reportIncomingVoipPush(payload: dict, completion: sendableCompletion)
+            }
+        } else {
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    ChatMeCallKitManager.shared.reportIncomingVoipPush(payload: dict, completion: sendableCompletion)
+                }
+            }
+        }
+    }
+}
+#endif

@@ -14,6 +14,7 @@ public struct ConversationsListView: View {
     @State private var showingNewDirectSheet: Bool = false
     @State private var showingNewGroupSheet: Bool = false
     @State private var showingNoteComposer: Bool = false
+    @State private var showingStoryComposer: Bool = false
     @State private var showingStoriesHub: Bool = false
     @State private var selectedStoryGroup: ChatMeStoryGroup? = nil
 
@@ -187,6 +188,10 @@ public struct ConversationsListView: View {
                 BubbleNoteComposerSheet()
                     .environmentObject(vm)
             }
+            .fullScreenCover(isPresented: $showingStoryComposer) {
+                StoryComposerSheet()
+                    .environmentObject(vm)
+            }
             .fullScreenCover(item: $selectedStoryGroup) { group in
                 StoryPlayerFullScreenView(storyGroup: group)
                     .environmentObject(vm)
@@ -211,22 +216,45 @@ public struct ConversationsListView: View {
     // MARK: - Bandeau Horizontal Notes & Stories
 
     private var storiesAndNotesStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let myStoryGroup = vm.stories.first(where: { $0.author.id == vm.me.id })
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
-                Button {
-                    showingNoteComposer = true
-                } label: {
-                    VStack(spacing: 5) {
-                        ZStack(alignment: .top) {
-                            ChatMeAvatarView(
-                                name: vm.me.displayName,
-                                avatarUrl: vm.me.avatarUrl,
-                                colorHex: vm.me.avatarColor,
-                                size: 58,
-                                isOnline: true
-                            )
-                            .padding(.top, 14)
+                VStack(spacing: 5) {
+                    ZStack(alignment: .top) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Button {
+                                if let myStoryGroup {
+                                    selectedStoryGroup = myStoryGroup
+                                } else {
+                                    showingStoryComposer = true
+                                }
+                            } label: {
+                                ChatMeAvatarView(
+                                    name: vm.me.displayName,
+                                    avatarUrl: vm.me.avatarUrl,
+                                    colorHex: vm.me.avatarColor,
+                                    size: 58,
+                                    isOnline: true,
+                                    hasUnseenStory: myStoryGroup != nil
+                                )
+                            }
+                            .buttonStyle(.plain)
 
+                            Button {
+                                showingStoryComposer = true
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                                    .background(Circle().fill(ChatMePalette.cardBackground(for: colorScheme)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 14)
+
+                        Button {
+                            showingNoteComposer = true
+                        } label: {
                             Text(vm.me.noteText.isEmpty ? "+ Votre note" : vm.me.noteText)
                                 .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                                 .lineLimit(1)
@@ -239,13 +267,14 @@ public struct ConversationsListView: View {
                                 )
                                 .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
                         }
-                        Text("Vous")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                        .buttonStyle(.plain)
                     }
-                    .frame(width: 78)
+                    Text(vm.isAdminModeActive ? "@chatme" : "Votre story")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
                 }
-                .buttonStyle(.plain)
+                .frame(width: 78)
 
                 ForEach(vm.stories.filter { $0.author.id != vm.me.id }) { group in
                     Button {

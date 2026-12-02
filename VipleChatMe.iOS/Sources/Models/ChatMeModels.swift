@@ -421,6 +421,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var avatarUrl: String
     public var avatarColor: String
     public var themeId: String
+    public var wallpaperUrl: String
     public var disappearingSeconds: Int
     public var mailRteEnabled: Bool
     public var privateRteEnabled: Bool
@@ -444,7 +445,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var isChannel: Bool { kind == "channel" }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, title, description, avatarUrl, avatarColor, themeId
+        case id, kind, title, description, avatarUrl, avatarColor, themeId, wallpaperUrl
         case disappearingSeconds, mailRteEnabled, privateRteEnabled, pinnedMessageId, pinnedMessage, createdById
         case lastMessageAtUtc, lastMessagePreview, lastSenderId
         case myRole, isPinned, isMuted, isArchived, unreadCount, isOnline
@@ -460,6 +461,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
         avatarUrl = try c.decodeIfPresent(String.self, forKey: .avatarUrl) ?? ""
         avatarColor = try c.decodeIfPresent(String.self, forKey: .avatarColor) ?? "#1A66FF"
         themeId = try c.decodeIfPresent(String.self, forKey: .themeId) ?? "viple_cobalt"
+        wallpaperUrl = try c.decodeIfPresent(String.self, forKey: .wallpaperUrl) ?? ""
         disappearingSeconds = try c.decodeIfPresent(Int.self, forKey: .disappearingSeconds) ?? 0
         mailRteEnabled = try c.decodeIfPresent(Bool.self, forKey: .mailRteEnabled) ?? false
         privateRteEnabled = try c.decodeIfPresent(Bool.self, forKey: .privateRteEnabled) ?? false
@@ -618,11 +620,86 @@ public struct ChatMeStoryItem: Codable, Identifiable, Hashable, Sendable {
     public var caption: String
     public var backgroundGradient: String
     public var mediaUrl: String
+    public var musicTitle: String
+    public var musicArtist: String
+    public var musicPreviewUrl: String
+    public var musicCoverUrl: String
+    public var locationLabel: String
     public var createdAtUtc: String
     public var expiresAtUtc: String
     public var viewedByMe: Bool
     public var myReaction: String
     public var viewCount: Int
+    public var likeCount: Int
+    public var likedByMe: Bool
+    public var canDelete: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, authorId, kind, caption, backgroundGradient, mediaUrl
+        case musicTitle, musicArtist, musicPreviewUrl, musicCoverUrl, locationLabel
+        case createdAtUtc, expiresAtUtc, viewedByMe, myReaction, viewCount
+        case likeCount, likedByMe, canDelete
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        authorId = try c.decodeIfPresent(Int.self, forKey: .authorId) ?? 0
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "image"
+        caption = try c.decodeIfPresent(String.self, forKey: .caption) ?? ""
+        backgroundGradient = try c.decodeIfPresent(String.self, forKey: .backgroundGradient) ?? "viple_cobalt"
+        mediaUrl = try c.decodeIfPresent(String.self, forKey: .mediaUrl) ?? ""
+        musicTitle = try c.decodeIfPresent(String.self, forKey: .musicTitle) ?? ""
+        musicArtist = try c.decodeIfPresent(String.self, forKey: .musicArtist) ?? ""
+        musicPreviewUrl = try c.decodeIfPresent(String.self, forKey: .musicPreviewUrl) ?? ""
+        musicCoverUrl = try c.decodeIfPresent(String.self, forKey: .musicCoverUrl) ?? ""
+        locationLabel = try c.decodeIfPresent(String.self, forKey: .locationLabel) ?? ""
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+        expiresAtUtc = try c.decodeIfPresent(String.self, forKey: .expiresAtUtc) ?? ""
+        viewedByMe = try c.decodeIfPresent(Bool.self, forKey: .viewedByMe) ?? false
+        myReaction = try c.decodeIfPresent(String.self, forKey: .myReaction) ?? ""
+        viewCount = try c.decodeIfPresent(Int.self, forKey: .viewCount) ?? 0
+        likeCount = try c.decodeIfPresent(Int.self, forKey: .likeCount) ?? 0
+        likedByMe = try c.decodeIfPresent(Bool.self, forKey: .likedByMe) ?? false
+        canDelete = try c.decodeIfPresent(Bool.self, forKey: .canDelete) ?? false
+    }
+}
+
+public struct ChatMeStoryMusicTrack: Codable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var artist: String
+    public var album: String
+    public var coverUrl: String
+    public var previewUrl: String
+    public var durationMs: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, artist, album, coverUrl, previewUrl, durationMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        album = try c.decodeIfPresent(String.self, forKey: .album) ?? ""
+        coverUrl = try c.decodeIfPresent(String.self, forKey: .coverUrl) ?? ""
+        previewUrl = try c.decodeIfPresent(String.self, forKey: .previewUrl) ?? ""
+        durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs) ?? 30000
+    }
+}
+
+public struct ChatMeStoryMusicSearchResponse: Codable, Sendable {
+    public var ok: Bool
+    public var tracks: [ChatMeStoryMusicTrack]
+}
+
+public struct ChatMeStoryLikeResponse: Codable, Sendable {
+    public var ok: Bool
+    public var storyId: Int?
+    public var liked: Bool?
+    public var likeCount: Int?
 }
 
 public struct ChatMeStoryGroup: Codable, Identifiable, Hashable, Sendable {
@@ -787,6 +864,8 @@ public struct ChatMeBootstrapResponse: Codable, Sendable {
     public var ok: Bool
     public var me: ChatMeUser?
     public var isAdmin: Bool?
+    public var isAdminMode: Bool?
+    public var adminActorEmail: String?
     public var canUsePrivateRte: Bool?
     public var conversations: [ChatMeConversation]
     public var contacts: [ChatMeUser]
@@ -801,6 +880,116 @@ public struct ChatMeBootstrapResponse: Codable, Sendable {
     public var starredMessageIds: [Int]
     public var themes: [ChatMeThemePreset]
     public var serverTimeUtc: String?
+}
+
+public struct ChatMeAdminReportItem: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var reporter: ChatMeUser?
+    public var reportedUser: ChatMeUser?
+    public var conversationId: Int?
+    public var messageId: Int?
+    public var messagePreview: String
+    public var category: String
+    public var details: String
+    public var status: String
+    public var createdAtUtc: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, reporter, reportedUser, conversationId, messageId, messagePreview, category, details, status, createdAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        reporter = try c.decodeIfPresent(ChatMeUser.self, forKey: .reporter)
+        reportedUser = try c.decodeIfPresent(ChatMeUser.self, forKey: .reportedUser)
+        conversationId = try c.decodeIfPresent(Int.self, forKey: .conversationId)
+        messageId = try c.decodeIfPresent(Int.self, forKey: .messageId)
+        messagePreview = try c.decodeIfPresent(String.self, forKey: .messagePreview) ?? ""
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "Signalement"
+        details = try c.decodeIfPresent(String.self, forKey: .details) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "open"
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+    }
+}
+
+public struct ChatMeAdminLogItem: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var actorUserId: Int
+    public var actorEmail: String
+    public var actorName: String
+    public var action: String
+    public var targetType: String
+    public var targetLabel: String
+    public var details: String
+    public var createdAtUtc: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, actorUserId, actorEmail, actorName, action, targetType, targetLabel, details, createdAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        actorUserId = try c.decodeIfPresent(Int.self, forKey: .actorUserId) ?? 0
+        actorEmail = try c.decodeIfPresent(String.self, forKey: .actorEmail) ?? ""
+        actorName = try c.decodeIfPresent(String.self, forKey: .actorName) ?? ""
+        action = try c.decodeIfPresent(String.self, forKey: .action) ?? ""
+        targetType = try c.decodeIfPresent(String.self, forKey: .targetType) ?? ""
+        targetLabel = try c.decodeIfPresent(String.self, forKey: .targetLabel) ?? ""
+        details = try c.decodeIfPresent(String.self, forKey: .details) ?? ""
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+    }
+}
+
+public struct ChatMeAdminTicketItem: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var user: ChatMeUser?
+    public var subject: String
+    public var category: String
+    public var status: String
+    public var createdAtUtc: String
+    public var updatedAtUtc: String
+    public var messages: [ChatMeSupportMessage]
+
+    enum CodingKeys: String, CodingKey {
+        case id, user, subject, category, status, createdAtUtc, updatedAtUtc, messages
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        user = try c.decodeIfPresent(ChatMeUser.self, forKey: .user)
+        subject = try c.decodeIfPresent(String.self, forKey: .subject) ?? ""
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "open"
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+        updatedAtUtc = try c.decodeIfPresent(String.self, forKey: .updatedAtUtc) ?? ""
+        messages = try c.decodeIfPresent([ChatMeSupportMessage].self, forKey: .messages) ?? []
+    }
+}
+
+public struct ChatMeAdminOverviewResponse: Codable, Sendable {
+    public var ok: Bool
+    public var reports: [ChatMeAdminReportItem]?
+    public var logs: [ChatMeAdminLogItem]?
+    public var tickets: [ChatMeAdminTicketItem]?
+    public var articles: [ChatMeNewsArticle]?
+}
+
+public struct ChatMeAdminPinStatusResponse: Codable, Sendable {
+    public var ok: Bool
+    public var verified: Bool
+    public var nonce: String?
+    public var proof: String?
+    public var expired: Bool?
+}
+
+public struct ChatMeAdminActivateResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var adminToken: String?
+    public var bootstrap: ChatMeBootstrapResponse?
 }
 
 public struct ChatMeMessagesResponse: Codable, Sendable {
