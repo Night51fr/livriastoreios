@@ -139,6 +139,13 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
     @Published public private(set) var apnsHexToken: String = ""
     @Published public var pendingConversationDeepLinkId: Int? = nil
     @Published public var pendingConversationDeepLinkNonce: Int = 0
+    @Published public var pendingIncomingCallId: String? = nil
+    @Published public var pendingIncomingCallAutoAnswer: Bool = false
+    @Published public var pendingIncomingCallNonce: Int = 0
+
+    public static let callCategoryIdentifier = "CHATME_CALL"
+    public static let acceptCallActionIdentifier = "ACCEPT_CALL"
+    public static let declineCallActionIdentifier = "DECLINE_CALL"
 
     private static let lastSeenNotifIdKey = "viple.chatme.notif.lastMessageId.v1"
     private static let savedApnsHexKey = "viple.chatme.notif.apnsHexToken.v1"
@@ -147,7 +154,25 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
     public override init() {
         self.apnsHexToken = UserDefaults.standard.string(forKey: Self.savedApnsHexKey) ?? ""
         super.init()
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let acceptAction = UNNotificationAction(
+            identifier: Self.acceptCallActionIdentifier,
+            title: "Décrocher",
+            options: [.foreground]
+        )
+        let declineAction = UNNotificationAction(
+            identifier: Self.declineCallActionIdentifier,
+            title: "Refuser",
+            options: [.destructive]
+        )
+        let callCategory = UNNotificationCategory(
+            identifier: Self.callCategoryIdentifier,
+            actions: [acceptAction, declineAction],
+            intentIdentifiers: [],
+            options: [.customDismissAction]
+        )
+        center.setNotificationCategories([callCategory])
     }
 
     public func setActiveVisibleConversation(_ conversationId: Int?) {
@@ -270,8 +295,19 @@ extension ChatMeNotificationManager: UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         let info = notification.request.content.userInfo
+        let callId = info["callId"] as? String
         let convId = (info["conversationId"] as? Int) ?? (info["conversationId"] as? String).flatMap(Int.init)
         let msgId = (info["messageId"] as? Int) ?? (info["messageId"] as? String).flatMap(Int.init)
+
+        // Si c'est un appel entrant pendant que l'app est ouverte : déclencher CallKit + écran d'appel natif
+        // au lieu d'une simple bannière passive.
+        if let callId, !callId.isEmpty {
+            Task { @MainActor in
+                await ChatMeViewModel.shared.checkAndPresentActiveCall(callId: callId, autoAnswer: false)
+            }
+            completionHandler([])
+            return
+        }
 
         // Si l'utilisateur a déjà cette conversation ouverte sous les yeux, ne pas afficher de bannière redondante
         // mais déclencher immédiatement un rafraîchissement de la conversation ouverte.
@@ -300,8 +336,30 @@ extension ChatMeNotificationManager: UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let info = response.notification.request.content.userInfo
+        let actionId = response.actionIdentifier
+        let callId = info["callId"] as? String
         let convId = (info["conversationId"] as? Int) ?? (info["conversationId"] as? String).flatMap(Int.init)
         let msgId = (info["messageId"] as? Int) ?? (info["messageId"] as? String).flatMap(Int.init)
+
+        if let callId, !callId.isEmpty {
+            Task { @MainActor in
+                if actionId == ChatMeNotificationManager.declineCallActionIdentifier {
+                    await ChatMeViewModel.shared.declineCallById(callId)
+                    return
+                }
+                let autoAnswer = (actionId == ChatMeNotificationManager.acceptCallActionIdentifier)
+                ChatMeNotificationManager.shared.pendingIncomingCallId = callId
+                ChatMeNotificationManager.shared.pendingIncomingCallAutoAnswer = autoAnswer
+                ChatMeNotificationManager.shared.pendingIncomingCallNonce &+= 1
+                if ChatMeViewModel.shared.isAuthenticated {
+                    await ChatMeViewModel.shared.checkAndPresentActiveCall(callId: callId, autoAnswer: autoAnswer)
+                    ChatMeNotificationManager.shared.pendingIncomingCallId = nil
+                }
+            }
+            completionHandler()
+            return
+        }
+
         if let convId {
             Task { @MainActor in
                 if let msgId { ChatMeNotificationManager.shared.noteLatestMessageId(msgId) }

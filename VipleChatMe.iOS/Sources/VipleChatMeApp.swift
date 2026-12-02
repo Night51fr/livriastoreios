@@ -28,7 +28,28 @@ public final class VipleChatMeAppDelegate: NSObject, UIApplicationDelegate {
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        if let mid = (userInfo["messageId"] as? Int) ?? (userInfo["messageId"] as? String).flatMap(Int.init), mid > 0 {
+        let callId = userInfo["callId"] as? String
+        let callStatus = userInfo["callStatus"] as? String
+        let mid = (userInfo["messageId"] as? Int) ?? (userInfo["messageId"] as? String).flatMap(Int.init)
+
+        if let callId, !callId.isEmpty {
+            Task { @MainActor in
+                if let callStatus, (callStatus == "ended" || callStatus == "declined" || callStatus == "missed") {
+                    ChatMeCallTonePlayer.shared.stop()
+                    ChatMeCallKitManager.shared.endCall(callId: callId, remoteEnded: true)
+                    if ChatMeViewModel.shared.activeCall?.id == callId {
+                        ChatMeViewModel.shared.activeCall = nil
+                    }
+                    completionHandler(.newData)
+                    return
+                }
+                await ChatMeViewModel.shared.checkAndPresentActiveCall(callId: callId, autoAnswer: false)
+                completionHandler(.newData)
+            }
+            return
+        }
+
+        if let mid, mid > 0 {
             Task { @MainActor in
                 ChatMeNotificationManager.shared.noteLatestMessageId(mid)
                 if let openId = ChatMeViewModel.shared.activeOpenConversationId {
@@ -79,14 +100,17 @@ public struct VipleChatMeApp: App {
                                 if let openId = vm.activeOpenConversationId {
                                     await vm.pollOpenConversationMessages(for: openId)
                                 }
+                                await vm.checkAndPresentActiveCall()
                                 await vm.refreshBootstrapSilently()
                             }
                         }
                     case .inactive:
                         break
                     case .background:
-                        ChatMeAPIClient.shared.disconnectWebSocket(abruptForBackground: true)
-                        ChatMeAudioEngine.shared.suspendForBackground()
+                        if vm.activeCall == nil {
+                            ChatMeAPIClient.shared.disconnectWebSocket(abruptForBackground: true)
+                            ChatMeAudioEngine.shared.suspendForBackground()
+                        }
                         #if canImport(UIKit)
                         ChatMeBackgroundScheduler.scheduleNextRefresh()
                         #endif
@@ -100,10 +124,26 @@ public struct VipleChatMeApp: App {
                         notifManager.pendingConversationDeepLinkId = nil
                     }
                 }
+                .onChange(of: notifManager.pendingIncomingCallNonce) { _, _ in
+                    if let callId = notifManager.pendingIncomingCallId, vm.isAuthenticated {
+                        let autoAns = notifManager.pendingIncomingCallAutoAnswer
+                        notifManager.pendingIncomingCallId = nil
+                        Task { await vm.checkAndPresentActiveCall(callId: callId, autoAnswer: autoAns) }
+                    }
+                }
                 .onChange(of: vm.isAuthenticated) { _, isAuth in
-                    if isAuth, let convId = notifManager.pendingConversationDeepLinkId {
-                        vm.requestOpenConversation(convId, forceRefresh: true)
-                        notifManager.pendingConversationDeepLinkId = nil
+                    if isAuth {
+                        if let callId = notifManager.pendingIncomingCallId {
+                            let autoAns = notifManager.pendingIncomingCallAutoAnswer
+                            notifManager.pendingIncomingCallId = nil
+                            Task { await vm.checkAndPresentActiveCall(callId: callId, autoAnswer: autoAns) }
+                        } else {
+                            Task { await vm.checkAndPresentActiveCall() }
+                        }
+                        if let convId = notifManager.pendingConversationDeepLinkId {
+                            vm.requestOpenConversation(convId, forceRefresh: true)
+                            notifManager.pendingConversationDeepLinkId = nil
+                        }
                     }
                 }
         }

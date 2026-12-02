@@ -251,11 +251,11 @@ public struct ActiveCallFullScreenView: View {
                         .resizable()
                         .scaledToFill()
                         .ignoresSafeArea()
-                        .overlay(Color.black.opacity(0.16))
-                } else if isCameraEnabled {
+                        .overlay(Color.black.opacity(0.12))
+                } else if isCameraEnabled && currentCall.status != "connected" {
                     VisioLocalCameraPreviewRepresentable(session: visioEngine.cameraCaptureBox.session)
                         .ignoresSafeArea()
-                        .overlay(Color.black.opacity(0.28))
+                        .overlay(Color.black.opacity(0.32))
                 }
             }
             #endif
@@ -276,7 +276,7 @@ public struct ActiveCallFullScreenView: View {
                     Spacer()
 
                     #if canImport(UIKit)
-                    if currentCall.isVideo && isCameraEnabled && visioEngine.remoteVideoFrame != nil {
+                    if currentCall.isVideo && isCameraEnabled && (visioEngine.remoteVideoFrame != nil || currentCall.status == "connected") {
                         VisioLocalCameraPreviewRepresentable(session: visioEngine.cameraCaptureBox.session)
                             .frame(width: 96, height: 136)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -337,6 +337,7 @@ public struct ActiveCallFullScreenView: View {
                 if isIncomingRinging {
                     HStack(spacing: 56) {
                         Button {
+                            ChatMeCallTonePlayer.shared.stop()
                             visioEngine.disconnect()
                             Task { await vm.endOrDeclineActiveCall(decline: true) }
                         } label: {
@@ -353,12 +354,14 @@ public struct ActiveCallFullScreenView: View {
                         }
 
                         Button {
-                            configureCallAudioSession(speaker: currentCall.isVideo)
+                            ChatMeCallTonePlayer.shared.stop()
+                            isSpeakerOn = currentCall.isVideo
                             Task {
                                 await vm.answerIncomingCall()
                                 visioEngine.connectIfNeeded(
                                     for: currentCall,
                                     muted: isMuted,
+                                    speakerOn: isSpeakerOn,
                                     videoEnabled: currentCall.isVideo && isCameraEnabled,
                                     frontCamera: useFrontCamera
                                 )
@@ -399,7 +402,14 @@ public struct ActiveCallFullScreenView: View {
                             label: "HP"
                         ) {
                             isSpeakerOn.toggle()
-                            configureCallAudioSession(speaker: isSpeakerOn)
+                            if currentCall.status == "connected" {
+                                visioEngine.setSpeaker(isSpeakerOn)
+                            } else if currentCall.isOutgoing && currentCall.status == "ringing" {
+                                ChatMeCallTonePlayer.shared.playOutgoingRingback(speaker: isSpeakerOn)
+                            } else {
+                                configureCallAudioSession(speaker: isSpeakerOn)
+                            }
+                            ChatMeHaptics.light()
                         }
 
                         if currentCall.isVideo {
@@ -409,11 +419,17 @@ public struct ActiveCallFullScreenView: View {
                                 label: "Caméra"
                             ) {
                                 isCameraEnabled.toggle()
-                                visioEngine.updateMediaState(
-                                    muted: isMuted,
-                                    videoEnabled: isCameraEnabled,
-                                    frontCamera: useFrontCamera
-                                )
+                                if currentCall.status == "connected" {
+                                    visioEngine.updateMediaState(
+                                        muted: isMuted,
+                                        videoEnabled: isCameraEnabled,
+                                        frontCamera: useFrontCamera
+                                    )
+                                } else if isCameraEnabled {
+                                    visioEngine.startLocalCameraPreview(front: useFrontCamera)
+                                } else {
+                                    visioEngine.stopLocalCameraPreview()
+                                }
                             }
 
                             callControlCircle(
@@ -422,15 +438,20 @@ public struct ActiveCallFullScreenView: View {
                                 label: "Retourner"
                             ) {
                                 useFrontCamera.toggle()
-                                visioEngine.updateMediaState(
-                                    muted: isMuted,
-                                    videoEnabled: isCameraEnabled,
-                                    frontCamera: useFrontCamera
-                                )
+                                if currentCall.status == "connected" {
+                                    visioEngine.updateMediaState(
+                                        muted: isMuted,
+                                        videoEnabled: isCameraEnabled,
+                                        frontCamera: useFrontCamera
+                                    )
+                                } else if isCameraEnabled {
+                                    visioEngine.startLocalCameraPreview(front: useFrontCamera)
+                                }
                             }
                         }
 
                         Button {
+                            ChatMeCallTonePlayer.shared.stop()
                             visioEngine.disconnect()
                             Task { await vm.endOrDeclineActiveCall(decline: false) }
                         } label: {
@@ -458,29 +479,62 @@ public struct ActiveCallFullScreenView: View {
         }
         .onAppear {
             isSpeakerOn = currentCall.isVideo
-            configureCallAudioSession(speaker: isSpeakerOn)
-            if currentCall.isOutgoing || currentCall.status == "connected" {
+            visioEngine.onPeerHangup = {
+                Task { await vm.endOrDeclineActiveCall(decline: false) }
+            }
+            ChatMeCallKitManager.shared.onAudioSessionActivated = {
+                visioEngine.reactivateAudioIfConnected()
+            }
+
+            if currentCall.status == "connected" {
+                ChatMeCallTonePlayer.shared.stop()
                 visioEngine.connectIfNeeded(
                     for: currentCall,
                     muted: isMuted,
+                    speakerOn: isSpeakerOn,
                     videoEnabled: currentCall.isVideo && isCameraEnabled,
                     frontCamera: useFrontCamera
                 )
+            } else if currentCall.isOutgoing {
+                // Appel sortant : tonalité de retour d'appel + aperçu caméra local si appel vidéo
+                ChatMeCallTonePlayer.shared.playOutgoingRingback(speaker: isSpeakerOn)
+                if currentCall.isVideo && isCameraEnabled {
+                    visioEngine.startLocalCameraPreview(front: useFrontCamera)
+                }
+            } else if isIncomingRinging {
+                // Appel entrant : CallKit gère la sonnerie système ; repli synthétisé si CallKit n'est pas actif
+                if !ChatMeCallKitManager.shared.isCallKitHandlingRingtone(for: currentCall.id) {
+                    ChatMeCallTonePlayer.shared.playIncomingRingtone()
+                }
             }
         }
         .onChange(of: vm.activeCall?.status) { _, newStatus in
             if newStatus == "connected" {
+                ChatMeCallTonePlayer.shared.stop()
                 visioEngine.connectIfNeeded(
                     for: currentCall,
+                    muted: isMuted,
+                    speakerOn: isSpeakerOn,
+                    videoEnabled: currentCall.isVideo && isCameraEnabled,
+                    frontCamera: useFrontCamera
+                )
+            } else if newStatus == "ended" || newStatus == "declined" || newStatus == "missed" {
+                ChatMeCallTonePlayer.shared.stop()
+                visioEngine.disconnect()
+            }
+        }
+        .onChange(of: vm.callKitMutedState) { _, systemMuted in
+            if isMuted != systemMuted {
+                isMuted = systemMuted
+                visioEngine.updateMediaState(
                     muted: isMuted,
                     videoEnabled: currentCall.isVideo && isCameraEnabled,
                     frontCamera: useFrontCamera
                 )
-            } else if newStatus == "ended" || newStatus == "declined" {
-                visioEngine.disconnect()
             }
         }
         .onDisappear {
+            ChatMeCallTonePlayer.shared.stop()
             visioEngine.disconnect()
         }
     }
