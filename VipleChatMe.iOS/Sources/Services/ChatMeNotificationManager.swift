@@ -423,6 +423,13 @@ extension ChatMeNotificationManager: UNUserNotificationCenterDelegate {
 }
 
 #if canImport(PushKit)
+private final class UncheckedVoipCompletionBox: @unchecked Sendable {
+    let invoke: () -> Void
+    init(_ invoke: @escaping () -> Void) {
+        self.invoke = invoke
+    }
+}
+
 extension ChatMeNotificationManager: PKPushRegistryDelegate {
     nonisolated public func pushRegistry(
         _ registry: PKPushRegistry,
@@ -452,9 +459,14 @@ extension ChatMeNotificationManager: PKPushRegistryDelegate {
             return
         }
         let dict = payload.dictionaryPayload
+        let box = UncheckedVoipCompletionBox(completion)
         let sendableCompletion: @Sendable () -> Void = {
-            DispatchQueue.main.async {
-                completion()
+            if Thread.isMainThread {
+                box.invoke()
+            } else {
+                DispatchQueue.main.async {
+                    box.invoke()
+                }
             }
         }
         if Thread.isMainThread {
