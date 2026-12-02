@@ -73,20 +73,37 @@ public struct ChatMeFeedView: View {
                 }
             }
             .task {
-                await vm.reloadFeed(filter: vm.activeFeedFilter)
                 await vm.reloadStories()
+                await vm.reloadFeed(filter: vm.activeFeedFilter)
 
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 8_000_000_000)
                     guard !Task.isCancelled, scenePhase == .active, vm.selectedTab == .feed else { continue }
+                    await vm.reloadStories()
                     await vm.reloadFeed(filter: vm.activeFeedFilter)
+                }
+            }
+            .onChange(of: vm.selectedTab) { _, tab in
+                if tab == .feed {
+                    Task {
+                        await vm.reloadStories()
+                        await vm.reloadFeed(filter: vm.activeFeedFilter)
+                    }
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && vm.selectedTab == .feed {
+                    Task {
+                        await vm.reloadStories()
+                        await vm.reloadFeed(filter: vm.activeFeedFilter)
+                    }
                 }
             }
             .sheet(isPresented: $showingPostComposer) {
                 FeedPostComposerSheet(autoOpenPhotoPicker: openComposerWithPhotoPicker)
                     .environmentObject(vm)
             }
-            .sheet(isPresented: $showingStoryComposer) {
+            .fullScreenCover(isPresented: $showingStoryComposer) {
                 StoryComposerSheet()
                     .environmentObject(vm)
             }
@@ -122,37 +139,63 @@ public struct ChatMeFeedView: View {
         }
     }
 
-    // MARK: - Bandeau Stories 24h
+    // MARK: - Bandeau Stories 24h (Votre Story + Toutes les autres Stories actives)
 
     private var storiesHorizontalStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let myStoryGroup = vm.stories.first(where: { $0.author.id == vm.me.id })
+        let otherStoryGroups = vm.stories.filter { $0.author.id != vm.me.id }
+
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 13) {
-                Button {
-                    showingStoryComposer = true
-                } label: {
-                    VStack(spacing: 6) {
-                        ZStack(alignment: .bottomTrailing) {
-                            ChatMeAvatarView(
-                                name: vm.me.displayName.isEmpty ? "Moi" : vm.me.displayName,
-                                avatarUrl: vm.me.avatarUrl,
-                                colorHex: vm.me.avatarColor,
-                                size: 56
-                            )
+                VStack(spacing: 6) {
+                    ZStack(alignment: .bottomTrailing) {
+                        Button {
+                            if let myStoryGroup {
+                                activeStoryGroup = myStoryGroup
+                            } else {
+                                showingStoryComposer = true
+                            }
+                        } label: {
+                            ZStack {
+                                if let myStoryGroup {
+                                    Circle()
+                                        .strokeBorder(
+                                            myStoryGroup.hasUnseen
+                                                ? AnyShapeStyle(ChatMePalette.brandGradient)
+                                                : AnyShapeStyle(ChatMePalette.electricBlue.opacity(0.65)),
+                                            lineWidth: 2.6
+                                        )
+                                        .frame(width: 62, height: 62)
+                                }
+
+                                ChatMeAvatarView(
+                                    name: vm.me.displayName.isEmpty ? "Moi" : vm.me.displayName,
+                                    avatarUrl: vm.me.avatarUrl,
+                                    colorHex: vm.me.avatarColor,
+                                    size: myStoryGroup == nil ? 56 : 54
+                                )
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            showingStoryComposer = true
+                        } label: {
                             Image(systemName: "plus.circle.fill")
                                 .font(.system(size: 19, weight: .bold))
                                 .foregroundStyle(ChatMePalette.electricBlue)
                                 .background(Circle().fill(ChatMePalette.cardBackground(for: colorScheme)))
                         }
-                        Text("Ma Story")
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
-                            .lineLimit(1)
+                        .buttonStyle(.plain)
                     }
-                    .frame(width: 68)
+                    Text(vm.isAdminModeActive ? "@chatme" : "Ma Story")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
+                .frame(width: 72)
 
-                ForEach(vm.stories) { group in
+                ForEach(otherStoryGroups) { group in
                     Button {
                         activeStoryGroup = group
                     } label: {
@@ -174,12 +217,66 @@ public struct ChatMeFeedView: View {
                                     size: 54
                                 )
                             }
-                            Text(group.author.id == vm.me.id ? "Vous" : group.author.displayName)
-                                .font(.system(size: 11.5, weight: group.hasUnseen ? .bold : .medium, design: .rounded))
-                                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
-                                .lineLimit(1)
+                            HStack(spacing: 2) {
+                                Text(group.author.displayName)
+                                    .font(.system(size: 11.5, weight: group.hasUnseen ? .bold : .medium, design: .rounded))
+                                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                    .lineLimit(1)
+                                if group.author.isVerified {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(ChatMePalette.electricBlue)
+                                }
+                            }
                         }
-                        .frame(width: 68)
+                        .frame(width: 72)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                let storyAuthorIds = Set(vm.stories.map(\.author.id))
+                ForEach(vm.contacts.filter { !storyAuthorIds.contains($0.id) && $0.id != vm.me.id }) { friend in
+                    Button {
+                        selectedProfileUser = friend
+                    } label: {
+                        VStack(spacing: 6) {
+                            ZStack(alignment: .top) {
+                                ChatMeAvatarView(
+                                    name: friend.displayName,
+                                    avatarUrl: friend.avatarUrl,
+                                    colorHex: friend.avatarColor,
+                                    size: 56,
+                                    isOnline: friend.isOnline
+                                )
+
+                                if !friend.noteText.isEmpty {
+                                    Text(friend.noteText)
+                                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(
+                                            Capsule()
+                                                .fill(ChatMePalette.cardBackground(for: colorScheme))
+                                                .shadow(color: .black.opacity(0.14), radius: 4, y: 1)
+                                        )
+                                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                        .offset(y: -8)
+                                }
+                            }
+                            HStack(spacing: 2) {
+                                Text(friend.firstName.isEmpty ? friend.displayName : friend.firstName)
+                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                                    .lineLimit(1)
+                                if friend.isVerified {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(ChatMePalette.electricBlue)
+                                }
+                            }
+                        }
+                        .frame(width: 72)
                     }
                     .buttonStyle(.plain)
                 }

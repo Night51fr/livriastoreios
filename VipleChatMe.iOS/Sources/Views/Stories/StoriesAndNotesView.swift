@@ -304,6 +304,7 @@ public struct StoryPlayerFullScreenView: View {
     public let storyGroup: ChatMeStoryGroup
 
     @StateObject private var audioPlayer = StoryAudioPreviewController()
+    @State private var currentGroupId: Int
     @State private var currentIndex: Int = 0
     @State private var storyProgress: CGFloat = 0.0
     @State private var isHoldingPause: Bool = false
@@ -315,10 +316,11 @@ public struct StoryPlayerFullScreenView: View {
 
     public init(storyGroup: ChatMeStoryGroup) {
         self.storyGroup = storyGroup
+        self._currentGroupId = State(initialValue: storyGroup.id)
     }
 
     private var liveGroup: ChatMeStoryGroup {
-        vm.stories.first(where: { $0.id == storyGroup.id }) ?? storyGroup
+        vm.stories.first(where: { $0.id == currentGroupId }) ?? storyGroup
     }
 
     private var currentItem: ChatMeStoryItem? {
@@ -660,7 +662,7 @@ public struct StoryPlayerFullScreenView: View {
                 }
             }
         }
-        .task(id: "\(currentIndex)-\(liveGroup.items.count)") {
+        .task(id: "\(currentGroupId)-\(currentIndex)-\(liveGroup.items.count)") {
             storyProgress = 0.0
             guard let item = currentItem else { return }
 
@@ -715,6 +717,11 @@ public struct StoryPlayerFullScreenView: View {
         if currentIndex + 1 < liveGroup.items.count {
             storyProgress = 0
             currentIndex += 1
+        } else if let gIdx = vm.stories.firstIndex(where: { $0.id == currentGroupId }),
+                  gIdx + 1 < vm.stories.count {
+            storyProgress = 0
+            currentIndex = 0
+            currentGroupId = vm.stories[gIdx + 1].id
         } else {
             audioPlayer.stop()
             dismiss()
@@ -726,6 +733,12 @@ public struct StoryPlayerFullScreenView: View {
         if currentIndex > 0 {
             storyProgress = 0
             currentIndex -= 1
+        } else if let gIdx = vm.stories.firstIndex(where: { $0.id == currentGroupId }),
+                  gIdx > 0 {
+            let prevGroup = vm.stories[gIdx - 1]
+            storyProgress = 0
+            currentGroupId = prevGroup.id
+            currentIndex = max(0, prevGroup.items.count - 1)
         } else {
             storyProgress = 0
         }

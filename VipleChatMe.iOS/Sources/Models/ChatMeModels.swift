@@ -707,6 +707,23 @@ public struct ChatMeStoryGroup: Codable, Identifiable, Hashable, Sendable {
     public var author: ChatMeUser
     public var hasUnseen: Bool
     public var items: [ChatMeStoryItem]
+
+    enum CodingKeys: String, CodingKey {
+        case author, hasUnseen, items
+    }
+
+    public init(author: ChatMeUser, hasUnseen: Bool, items: [ChatMeStoryItem]) {
+        self.author = author
+        self.hasUnseen = hasUnseen
+        self.items = items
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        author = try c.decodeIfPresent(ChatMeUser.self, forKey: .author) ?? ChatMeUser()
+        hasUnseen = try c.decodeIfPresent(Bool.self, forKey: .hasUnseen) ?? false
+        items = try c.decodeIfPresent([ChatMeStoryItem].self, forKey: .items) ?? []
+    }
 }
 
 public struct ChatMeCallRecord: Codable, Identifiable, Hashable, Sendable {
