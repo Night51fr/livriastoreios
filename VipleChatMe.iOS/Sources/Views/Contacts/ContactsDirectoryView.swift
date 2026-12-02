@@ -308,8 +308,7 @@ public struct ContactsDirectoryView: View {
     private func openChatWith(_ peerId: Int) {
         Task {
             if let conv = await vm.startDirectConversation(with: peerId) {
-                vm.selectedTab = .chats
-                vm.activeOpenConversationId = conv.id
+                vm.requestOpenConversation(conv.id, forceRefresh: false)
             }
         }
     }

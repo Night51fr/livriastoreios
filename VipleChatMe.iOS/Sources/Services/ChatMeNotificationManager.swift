@@ -138,6 +138,7 @@ public final class ChatMeNotificationManager: NSObject, ObservableObject {
     @Published public private(set) var authorizationGranted: Bool = false
     @Published public private(set) var apnsHexToken: String = ""
     @Published public var pendingConversationDeepLinkId: Int? = nil
+    @Published public var pendingConversationDeepLinkNonce: Int = 0
 
     private static let lastSeenNotifIdKey = "viple.chatme.notif.lastMessageId.v1"
     private static let savedApnsHexKey = "viple.chatme.notif.apnsHexToken.v1"
@@ -272,9 +273,14 @@ extension ChatMeNotificationManager: UNUserNotificationCenterDelegate {
         let convId = (info["conversationId"] as? Int) ?? (info["conversationId"] as? String).flatMap(Int.init)
         let msgId = (info["messageId"] as? Int) ?? (info["messageId"] as? String).flatMap(Int.init)
 
-        // Si l'utilisateur a déjà cette conversation ouverte sous les yeux, ne pas afficher de bannière redondante.
+        // Si l'utilisateur a déjà cette conversation ouverte sous les yeux, ne pas afficher de bannière redondante
+        // mais déclencher immédiatement un rafraîchissement de la conversation ouverte.
         if let convId, Self.dedup.getActiveConversation() == convId {
             if let msgId { _ = Self.dedup.tryMarkMessagePresented(msgId) }
+            Task { @MainActor in
+                if let msgId { ChatMeNotificationManager.shared.noteLatestMessageId(msgId) }
+                await ChatMeViewModel.shared.pollOpenConversationMessages(for: convId)
+            }
             completionHandler([])
             return
         }
@@ -295,9 +301,16 @@ extension ChatMeNotificationManager: UNUserNotificationCenterDelegate {
     ) {
         let info = response.notification.request.content.userInfo
         let convId = (info["conversationId"] as? Int) ?? (info["conversationId"] as? String).flatMap(Int.init)
+        let msgId = (info["messageId"] as? Int) ?? (info["messageId"] as? String).flatMap(Int.init)
         if let convId {
             Task { @MainActor in
+                if let msgId { ChatMeNotificationManager.shared.noteLatestMessageId(msgId) }
                 ChatMeNotificationManager.shared.pendingConversationDeepLinkId = convId
+                ChatMeNotificationManager.shared.pendingConversationDeepLinkNonce &+= 1
+                if ChatMeViewModel.shared.isAuthenticated {
+                    ChatMeViewModel.shared.requestOpenConversation(convId, forceRefresh: true)
+                    ChatMeNotificationManager.shared.pendingConversationDeepLinkId = nil
+                }
             }
         }
         completionHandler()

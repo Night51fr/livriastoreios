@@ -383,8 +383,7 @@ public struct FriendsLocationMapView: View {
                 Button {
                     Task {
                         if let conv = await vm.startDirectConversation(with: pin.user.id) {
-                            vm.selectedTab = .chats
-                            vm.activeOpenConversationId = conv.id
+                            vm.requestOpenConversation(conv.id, forceRefresh: false)
                         }
                     }
                 } label: {

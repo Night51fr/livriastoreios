@@ -224,8 +224,7 @@ public struct UserProfileDetailView: View {
                         Task {
                             if let conv = await vm.startDirectConversation(with: profile.id) {
                                 dismiss()
-                                vm.selectedTab = .chats
-                                vm.activeOpenConversationId = conv.id
+                                vm.requestOpenConversation(conv.id, forceRefresh: false)
                             }
                         }
                     } label: {

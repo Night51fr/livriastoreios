@@ -191,14 +191,20 @@ public struct ConversationsListView: View {
                 StoryPlayerFullScreenView(storyGroup: group)
                     .environmentObject(vm)
             }
-            .onChange(of: vm.activeOpenConversationId) { _, targetId in
-                if let targetId {
-                    if !navigationPath.contains(targetId) {
-                        navigationPath.append(targetId)
-                    }
-                    vm.activeOpenConversationId = nil
-                }
+            .onAppear {
+                consumePendingConversationNavigation()
             }
+            .onChange(of: vm.pendingNavigationConversationId) { _, _ in
+                consumePendingConversationNavigation()
+            }
+        }
+    }
+
+    private func consumePendingConversationNavigation() {
+        guard let targetId = vm.pendingNavigationConversationId else { return }
+        vm.pendingNavigationConversationId = nil
+        if navigationPath.last != targetId {
+            navigationPath = [targetId]
         }
     }
 

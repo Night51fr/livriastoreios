@@ -178,6 +178,9 @@ public struct ChatThreadView: View {
                 }
             }
         }
+        .onAppear {
+            vm.activeOpenConversationId = conversationId
+        }
         .task(id: conversationId) {
             vm.activeOpenConversationId = conversationId
             ChatMeAPIClient.shared.ensureWebSocketConnected()
@@ -192,6 +195,11 @@ public struct ChatThreadView: View {
                 ChatMeAPIClient.shared.ensureWebSocketConnected()
                 await vm.pollOpenConversationMessages(for: conversationId)
             }
+        }
+        .onChange(of: vm.conversationRefreshNonce) { _, _ in
+            guard vm.activeOpenConversationId == conversationId else { return }
+            ChatMeAPIClient.shared.ensureWebSocketConnected()
+            Task { await vm.pollOpenConversationMessages(for: conversationId) }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active && vm.activeOpenConversationId == conversationId {

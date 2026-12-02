@@ -94,10 +94,15 @@ public struct VipleChatMeApp: App {
                         break
                     }
                 }
-                .onChange(of: notifManager.pendingConversationDeepLinkId) { _, convId in
-                    if let convId, vm.isAuthenticated {
-                        vm.selectedTab = .chats
-                        vm.activeOpenConversationId = convId
+                .onChange(of: notifManager.pendingConversationDeepLinkNonce) { _, _ in
+                    if let convId = notifManager.pendingConversationDeepLinkId, vm.isAuthenticated {
+                        vm.requestOpenConversation(convId, forceRefresh: true)
+                        notifManager.pendingConversationDeepLinkId = nil
+                    }
+                }
+                .onChange(of: vm.isAuthenticated) { _, isAuth in
+                    if isAuth, let convId = notifManager.pendingConversationDeepLinkId {
+                        vm.requestOpenConversation(convId, forceRefresh: true)
                         notifManager.pendingConversationDeepLinkId = nil
                     }
                 }

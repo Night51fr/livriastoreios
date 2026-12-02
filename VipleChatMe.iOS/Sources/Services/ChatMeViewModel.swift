@@ -47,6 +47,8 @@ public final class ChatMeViewModel: ObservableObject {
             ChatMeNotificationManager.shared.setActiveVisibleConversation(activeOpenConversationId)
         }
     }
+    @Published public var pendingNavigationConversationId: Int? = nil
+    @Published public var conversationRefreshNonce: Int = 0
 
     // Données principales
     @Published public var me: ChatMeUser = ChatMeUser()
@@ -620,6 +622,20 @@ public final class ChatMeViewModel: ObservableObject {
     }
 
     // MARK: - 3. Actions Discussions, GIFs, Vocaux, Vidéos/Photos & Recherche
+
+    /// Ouvre (ou rafraîchit immédiatement si déjà affichée à l'écran) une discussion suite à une notification ou un raccourci.
+    public func requestOpenConversation(_ conversationId: Int, forceRefresh: Bool = true) {
+        selectedTab = .chats
+        pendingNavigationConversationId = conversationId
+        if forceRefresh {
+            conversationRefreshNonce &+= 1
+            api.ensureWebSocketConnected()
+            Task {
+                await loadMessages(for: conversationId)
+                await refreshBootstrapSilently()
+            }
+        }
+    }
 
     public func loadMessages(for conversationId: Int) async {
         do {
