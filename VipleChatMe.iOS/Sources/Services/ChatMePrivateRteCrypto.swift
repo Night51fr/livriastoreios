@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Security
 
 // MARK: - Chiffrement de Bout en Bout Cenelis PrivateRTE pour Viple ChatMe (`cenelis.privaterte.v1`) — Zéro Clé Cenelis
 

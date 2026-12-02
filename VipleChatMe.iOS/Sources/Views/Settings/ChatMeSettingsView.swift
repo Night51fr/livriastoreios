@@ -985,7 +985,7 @@ public struct ChatMeCreditsView: View {
             articleButtonTitle: "Lire l'article sur Cenelis Newswire"
         ),
         CreditEntry(
-            icon: "key.shield.fill",
+            icon: "key.fill",
             tint: Color(chatMeHex: "#10B981"),
             title: "PrivateRTE",
             creator: "Cenelis SA",

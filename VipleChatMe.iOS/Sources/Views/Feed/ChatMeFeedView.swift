@@ -572,6 +572,8 @@ private struct FeedPostComposerSheet: View {
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var selectedImageData: Data? = nil
     @State private var isPublishing: Bool = false
+    @State private var showingDirectPhotoPicker: Bool = false
+    @State private var didTriggerAutoPhotoPicker: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -727,6 +729,15 @@ private struct FeedPostComposerSheet: View {
                         selectedImageData = raw
                         #endif
                     }
+                }
+            }
+            .photosPicker(isPresented: $showingDirectPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+            .task {
+                guard autoOpenPhotoPicker, !didTriggerAutoPhotoPicker, selectedImageData == nil else { return }
+                didTriggerAutoPhotoPicker = true
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                if !Task.isCancelled {
+                    showingDirectPhotoPicker = true
                 }
             }
         }

@@ -335,7 +335,7 @@ public struct ChatThreadView: View {
 
     private var privateRteProtectionBanner: some View {
         HStack(spacing: 8) {
-            Image(systemName: "key.shield.fill")
+            Image(systemName: "key.fill")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(Color(chatMeHex: "#10B981"))
             Text("Cenelis PrivateRTE actif · Aucune clé détenue par Cenelis")
@@ -664,7 +664,7 @@ public struct ChatThreadView: View {
                             (sendNextAsPrivateRte || conversation?.privateRteEnabled == true)
                                 ? "Envoyer en PrivateRTE (actif)"
                                 : "Envoyer en PrivateRTE",
-                            systemImage: "key.shield.fill"
+                            systemImage: "key.fill"
                         )
                     }
                 }

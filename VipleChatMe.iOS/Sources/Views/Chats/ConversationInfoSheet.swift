@@ -125,7 +125,7 @@ public struct ConversationInfoSheet: View {
                     if vm.canUsePrivateRte {
                         Toggle(isOn: $privateRteEnabled) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Label("Envoyer en Cenelis PrivateRTE", systemImage: "key.shield.fill")
+                                Label("Envoyer en Cenelis PrivateRTE", systemImage: "key.fill")
                                     .font(.system(size: 15, weight: .semibold))
                                 Text("Chiffrement intégral sur votre appareil : même Cenelis SA ne possède aucune clé pour lire vos messages.")
                                     .font(.system(size: 12))
