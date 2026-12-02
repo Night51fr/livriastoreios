@@ -11,6 +11,7 @@ public struct ChatThreadView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
     @EnvironmentObject private var audio: ChatMeAudioEngine
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
     public let conversationId: Int
@@ -179,7 +180,24 @@ public struct ChatThreadView: View {
         }
         .task(id: conversationId) {
             vm.activeOpenConversationId = conversationId
+            ChatMeAPIClient.shared.ensureWebSocketConnected()
             await vm.loadMessages(for: conversationId)
+
+            // Boucle temps réel légère (toutes les 2,5 s tant qu'on est dans la discussion/le canal au premier plan)
+            // afin que tout nouveau message envoyé apparaisse instantanément sans jamais avoir à quitter la conversation.
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard !Task.isCancelled else { break }
+                guard scenePhase == .active, vm.activeOpenConversationId == conversationId else { continue }
+                ChatMeAPIClient.shared.ensureWebSocketConnected()
+                await vm.pollOpenConversationMessages(for: conversationId)
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active && vm.activeOpenConversationId == conversationId {
+                ChatMeAPIClient.shared.ensureWebSocketConnected()
+                Task { await vm.pollOpenConversationMessages(for: conversationId) }
+            }
         }
         .onDisappear {
             if vm.activeOpenConversationId == conversationId {

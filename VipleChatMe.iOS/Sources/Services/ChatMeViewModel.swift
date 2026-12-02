@@ -10,8 +10,8 @@ public final class ChatMeViewModel: ObservableObject {
 
     public enum MainTab: String, CaseIterable, Sendable {
         case chats
+        case feed
         case map
-        case calls
         case contacts
         case settings
     }
@@ -73,6 +73,8 @@ public final class ChatMeViewModel: ObservableObject {
     @Published public var gifSearchResults: [ChatMeGifItem] = []
     @Published public var supportTickets: [ChatMeSupportTicket] = []
     @Published public var newsArticles: [ChatMeNewsArticle] = []
+    @Published public var feedPosts: [ChatMeFeedPost] = []
+    @Published public var activeFeedFilter: String = "all"
 
     // Appel Audio / Vidéo en cours (propulsé en coulisse par Viple Visio)
     @Published public var activeCall: ChatMeCallRecord? = nil
@@ -370,6 +372,7 @@ public final class ChatMeViewModel: ObservableObject {
         starredMessageIds = []
         supportTickets = []
         newsArticles = []
+        feedPosts = []
         activeCall = nil
     }
 
@@ -408,6 +411,9 @@ public final class ChatMeViewModel: ObservableObject {
             self.friendsLocations = pins
         }
         self.stories = boot.stories
+        if let feed = boot.feed, activeFeedFilter == "all" {
+            self.feedPosts = feed
+        }
         self.calls = boot.calls
         if let news = boot.news {
             self.newsArticles = news
@@ -540,6 +546,9 @@ public final class ChatMeViewModel: ObservableObject {
         case "story.new":
             Task { await reloadStories() }
 
+        case "feed.updated":
+            Task { await reloadFeed(filter: activeFeedFilter) }
+
         case "call.incoming":
             guard let incoming = try? decoder.decode(ChatMeCallRecord.self, from: frame.rawDataJSON) else { return }
             let isCaller = incoming.caller?.id == me.id
@@ -629,6 +638,36 @@ public final class ChatMeViewModel: ObservableObject {
                 }
             }
             await markConversationRead(conversationId)
+        } catch {}
+    }
+
+    /// Synchronisation incrémentale en direct d'un canal / d'une discussion déjà ouverte sans clignotement UI.
+    public func pollOpenConversationMessages(for conversationId: Int) async {
+        guard isAuthenticated else { return }
+        do {
+            let res: ChatMeMessagesResponse = try await api.getJSON("/conversations/\(conversationId)/messages", queryItems: [
+                URLQueryItem(name: "limit", value: "100")
+            ])
+            guard res.ok else { return }
+            var hydrated = res.messages
+            for i in hydrated.indices {
+                ChatMePrivateRteCrypto.shared.hydrateMessage(&hydrated[i])
+            }
+            let previous = self.messagesByConversation[conversationId] ?? []
+            if previous != hydrated {
+                let prevMaxId = previous.map(\.id).max() ?? 0
+                let newMaxId = hydrated.map(\.id).max() ?? 0
+                self.messagesByConversation[conversationId] = hydrated
+                if newMaxId > 0 {
+                    ChatMeNotificationManager.shared.noteLatestMessageId(newMaxId)
+                }
+                if newMaxId > prevMaxId {
+                    if hydrated.contains(where: { $0.id > prevMaxId && $0.senderId != me.id }) {
+                        await markConversationRead(conversationId)
+                    }
+                    await refreshConversationHeader(conversationId)
+                }
+            }
         } catch {}
     }
 
@@ -1479,6 +1518,104 @@ public final class ChatMeViewModel: ObservableObject {
         if let res: ChatMeNewsResponse = try? await api.getJSON("/news"),
            let items = res.articles {
             newsArticles = items
+        }
+    }
+
+    // MARK: - 11. Fil Social & Actualités (« Fil » : Posts, Photos, Réactions, Commentaires & Actualités)
+
+    public func reloadFeed(filter: String? = nil) async {
+        let targetFilter = filter ?? activeFeedFilter
+        activeFeedFilter = targetFilter
+        if let res: ChatMeFeedResponse = try? await api.getJSON("/feed", queryItems: [
+            URLQueryItem(name: "filter", value: targetFilter),
+            URLQueryItem(name: "limit", value: "40")
+        ]), let items = res.posts {
+            feedPosts = items
+        }
+    }
+
+    public func publishFeedPost(
+        body: String,
+        imageData: Data? = nil,
+        visibility: String = "everyone",
+        title: String = "",
+        category: String = ""
+    ) async -> Bool {
+        do {
+            var uploadedUrl = ""
+            var uploadedMime = ""
+            if let imageData, !imageData.isEmpty {
+                let up = try await api.uploadMediaMultipart(
+                    fileData: imageData,
+                    fileName: "feed_\(Int(Date().timeIntervalSince1970)).jpg",
+                    mimeType: "image/jpeg"
+                )
+                uploadedUrl = up.mediaUrl ?? ""
+                uploadedMime = "image/jpeg"
+            }
+
+            let res: ChatMeFeedResponse = try await api.postJSON("/feed", body: [
+                "body": body.trimmingCharacters(in: .whitespacesAndNewlines),
+                "mediaUrl": uploadedUrl,
+                "mediaMime": uploadedMime,
+                "visibility": visibility,
+                "title": title.trimmingCharacters(in: .whitespacesAndNewlines),
+                "category": category.trimmingCharacters(in: .whitespacesAndNewlines)
+            ])
+            if res.ok {
+                if let created = res.post {
+                    feedPosts.removeAll(where: { $0.id == created.id })
+                    feedPosts.insert(created, at: 0)
+                } else {
+                    await reloadFeed(filter: activeFeedFilter)
+                }
+                ChatMeHaptics.success()
+                showToast("Publié dans le Fil")
+                return true
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return false
+    }
+
+    public func toggleFeedReaction(postId: Int, emoji: String = "❤️") async {
+        ChatMeHaptics.light()
+        if let res: ChatMeFeedResponse = try? await api.postJSON("/feed/\(postId)/react", body: ["emoji": emoji]),
+           let updated = res.post {
+            if let idx = feedPosts.firstIndex(where: { $0.id == postId }) {
+                feedPosts[idx] = updated
+            }
+        }
+    }
+
+    public func addFeedComment(postId: Int, body: String) async -> Bool {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        do {
+            let res: ChatMeFeedResponse = try await api.postJSON("/feed/\(postId)/comments", body: ["body": trimmed])
+            if res.ok, let updated = res.post {
+                if let idx = feedPosts.firstIndex(where: { $0.id == postId }) {
+                    feedPosts[idx] = updated
+                }
+                ChatMeHaptics.light()
+                return true
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return false
+    }
+
+    public func deleteFeedPost(postId: Int) async {
+        do {
+            let res: ChatMeFeedResponse = try await api.postJSON("/feed/\(postId)/delete", body: [:])
+            if res.ok {
+                feedPosts.removeAll(where: { $0.id == postId })
+                showToast("Publication supprimée")
+            }
+        } catch {
+            showToast(error.localizedDescription)
         }
     }
 

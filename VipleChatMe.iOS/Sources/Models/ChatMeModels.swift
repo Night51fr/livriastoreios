@@ -795,6 +795,7 @@ public struct ChatMeBootstrapResponse: Codable, Sendable {
     public var blockedUsers: [ChatMeUser]?
     public var friendsLocations: [ChatMeFriendLocationPin]?
     public var stories: [ChatMeStoryGroup]
+    public var feed: [ChatMeFeedPost]?
     public var calls: [ChatMeCallRecord]
     public var news: [ChatMeNewsArticle]?
     public var starredMessageIds: [Int]
@@ -896,4 +897,96 @@ public struct ChatMeNewsResponse: Codable, Sendable {
     public var error: String?
     public var article: ChatMeNewsArticle?
     public var articles: [ChatMeNewsArticle]?
+}
+
+// MARK: - Modèles du « Fil » (Publications texte, photos, réactions, commentaires & actualités)
+
+public struct ChatMeFeedReaction: Codable, Hashable, Sendable {
+    public var emoji: String
+    public var count: Int
+    public var reactedByMe: Bool
+}
+
+public struct ChatMeFeedComment: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var postId: Int
+    public var author: ChatMeUser?
+    public var body: String
+    public var createdAtUtc: String
+    public var canDelete: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, postId, author, body, createdAtUtc, canDelete
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        postId = try c.decodeIfPresent(Int.self, forKey: .postId) ?? 0
+        author = try c.decodeIfPresent(ChatMeUser.self, forKey: .author)
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+        canDelete = try c.decodeIfPresent(Bool.self, forKey: .canDelete) ?? false
+    }
+}
+
+public struct ChatMeFeedPost: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var kind: String
+    public var isOfficialNews: Bool
+    public var visibility: String
+    public var title: String
+    public var summary: String
+    public var body: String
+    public var mediaUrl: String
+    public var mediaMime: String
+    public var category: String
+    public var newsArticleId: Int
+    public var author: ChatMeUser?
+    public var likesCount: Int
+    public var likedByMe: Bool
+    public var myReactionEmoji: String
+    public var reactions: [ChatMeFeedReaction]
+    public var commentsCount: Int
+    public var comments: [ChatMeFeedComment]
+    public var canDelete: Bool
+    public var createdAtUtc: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, isOfficialNews, visibility, title, summary, body
+        case mediaUrl, mediaMime, category, newsArticleId, author
+        case likesCount, likedByMe, myReactionEmoji, reactions
+        case commentsCount, comments, canDelete, createdAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "post"
+        isOfficialNews = try c.decodeIfPresent(Bool.self, forKey: .isOfficialNews) ?? (kind == "news")
+        visibility = try c.decodeIfPresent(String.self, forKey: .visibility) ?? "everyone"
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        mediaUrl = try c.decodeIfPresent(String.self, forKey: .mediaUrl) ?? ""
+        mediaMime = try c.decodeIfPresent(String.self, forKey: .mediaMime) ?? ""
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "Publication"
+        newsArticleId = try c.decodeIfPresent(Int.self, forKey: .newsArticleId) ?? 0
+        author = try c.decodeIfPresent(ChatMeUser.self, forKey: .author)
+        likesCount = try c.decodeIfPresent(Int.self, forKey: .likesCount) ?? 0
+        likedByMe = try c.decodeIfPresent(Bool.self, forKey: .likedByMe) ?? false
+        myReactionEmoji = try c.decodeIfPresent(String.self, forKey: .myReactionEmoji) ?? ""
+        reactions = try c.decodeIfPresent([ChatMeFeedReaction].self, forKey: .reactions) ?? []
+        commentsCount = try c.decodeIfPresent(Int.self, forKey: .commentsCount) ?? 0
+        comments = try c.decodeIfPresent([ChatMeFeedComment].self, forKey: .comments) ?? []
+        canDelete = try c.decodeIfPresent(Bool.self, forKey: .canDelete) ?? false
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+    }
+}
+
+public struct ChatMeFeedResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var post: ChatMeFeedPost?
+    public var posts: [ChatMeFeedPost]?
 }

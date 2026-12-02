@@ -23,66 +23,65 @@ public struct CallsTabView: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            ZStack {
-                ChatMePalette.screenBackground(for: colorScheme)
-                    .ignoresSafeArea()
+        ZStack {
+            ChatMePalette.screenBackground(for: colorScheme)
+                .ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    Picker("Filtre", selection: $onlyMissed) {
-                        Text("Tous").tag(false)
-                        Text("Manqués").tag(true)
+            VStack(spacing: 0) {
+                Picker("Filtre", selection: $onlyMissed) {
+                    Text("Tous").tag(false)
+                    Text("Manqués").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if displayedCalls.isEmpty {
+                    Spacer()
+                    VStack(spacing: 12) {
+                        Image(systemName: "phone.badge.waveform.fill")
+                            .symbolRenderingMode(.hierarchical)
+                            .font(.system(size: 44))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                        Text(onlyMissed ? "Aucun appel manqué" : "Aucun appel récent")
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                        Text("Appelez vos amis en audio ou en vidéo directement depuis vos discussions ou ici.")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 28)
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-
-                    if displayedCalls.isEmpty {
-                        Spacer()
-                        VStack(spacing: 12) {
-                            Image(systemName: "phone.badge.waveform.fill")
-                                .symbolRenderingMode(.hierarchical)
-                                .font(.system(size: 44))
-                                .foregroundStyle(ChatMePalette.electricBlue)
-                            Text(onlyMissed ? "Aucun appel manqué" : "Aucun appel récent")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                            Text("Appelez vos amis en audio ou en vidéo en un geste.")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 28)
+                    Spacer()
+                } else {
+                    List {
+                        ForEach(displayedCalls) { record in
+                            callRow(record)
+                                .listRowBackground(ChatMePalette.cardBackground(for: colorScheme))
                         }
-                        Spacer()
-                    } else {
-                        List {
-                            ForEach(displayedCalls) { record in
-                                callRow(record)
-                                    .listRowBackground(ChatMePalette.cardBackground(for: colorScheme))
-                            }
-                        }
-                        .listStyle(.insetGrouped)
-                        .scrollContentBackground(.hidden)
-                        .refreshable {
-                            await vm.reloadCalls()
-                        }
+                    }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                    .refreshable {
+                        await vm.reloadCalls()
                     }
                 }
             }
-            .navigationTitle("Appels")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingNewCallPicker = true
-                    } label: {
-                        Image(systemName: "phone.badge.plus")
-                            .font(.system(size: 16, weight: .bold))
-                    }
+        }
+        .navigationTitle("Appels")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingNewCallPicker = true
+                } label: {
+                    Image(systemName: "phone.badge.plus")
+                        .font(.system(size: 16, weight: .bold))
                 }
             }
-            .sheet(isPresented: $showingNewCallPicker) {
-                NewCallContactPickerSheet()
-                    .environmentObject(vm)
-            }
+        }
+        .sheet(isPresented: $showingNewCallPicker) {
+            NewCallContactPickerSheet()
+                .environmentObject(vm)
         }
     }
 

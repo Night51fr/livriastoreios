@@ -73,7 +73,25 @@ public struct ChatMeSettingsView: View {
                         }
                     }
 
-                    Section("Contenus & Actualités") {
+                    Section("Appels, Contenus & Actualités") {
+                        NavigationLink {
+                            CallsTabView()
+                                .environmentObject(vm)
+                        } label: {
+                            HStack {
+                                Label("Appels", systemImage: "phone.fill")
+                                Spacer()
+                                if vm.missedCallsCount > 0 {
+                                    Text("\(vm.missedCallsCount) manqué\(vm.missedCallsCount > 1 ? "s" : "")")
+                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(ChatMePalette.dangerRed.opacity(0.16)))
+                                        .foregroundStyle(ChatMePalette.dangerRed)
+                                }
+                            }
+                        }
+
                         NavigationLink {
                             ChatMeNewsFeedView()
                                 .environmentObject(vm)

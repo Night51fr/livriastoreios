@@ -31,6 +31,9 @@ public final class VipleChatMeAppDelegate: NSObject, UIApplicationDelegate {
         if let mid = (userInfo["messageId"] as? Int) ?? (userInfo["messageId"] as? String).flatMap(Int.init), mid > 0 {
             Task { @MainActor in
                 ChatMeNotificationManager.shared.noteLatestMessageId(mid)
+                if let openId = ChatMeViewModel.shared.activeOpenConversationId {
+                    await ChatMeViewModel.shared.pollOpenConversationMessages(for: openId)
+                }
                 completionHandler(.newData)
             }
         } else {
@@ -97,8 +100,13 @@ public struct VipleChatMeApp: App {
                 switch newPhase {
                 case .active:
                     if vm.isAuthenticated {
-                        ChatMeAPIClient.shared.connectWebSocket()
-                        Task { await vm.refreshBootstrapSilently() }
+                        ChatMeAPIClient.shared.ensureWebSocketConnected()
+                        Task {
+                            if let openId = vm.activeOpenConversationId {
+                                await vm.pollOpenConversationMessages(for: openId)
+                            }
+                            await vm.refreshBootstrapSilently()
+                        }
                     }
                 case .inactive:
                     break

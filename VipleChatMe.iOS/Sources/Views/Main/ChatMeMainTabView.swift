@@ -16,18 +16,17 @@ public struct ChatMeMainTabView: View {
                 .badge(vm.totalUnreadMessages)
                 .tag(ChatMeViewModel.MainTab.chats)
 
+            ChatMeFeedView()
+                .tabItem {
+                    Label("Fil", systemImage: "newspaper.fill")
+                }
+                .tag(ChatMeViewModel.MainTab.feed)
+
             FriendsLocationMapView()
                 .tabItem {
                     Label("Carte", systemImage: "map.fill")
                 }
                 .tag(ChatMeViewModel.MainTab.map)
-
-            CallsTabView()
-                .tabItem {
-                    Label("Appels", systemImage: "phone.fill")
-                }
-                .badge(vm.missedCallsCount)
-                .tag(ChatMeViewModel.MainTab.calls)
 
             ContactsDirectoryView()
                 .tabItem {
@@ -40,6 +39,7 @@ public struct ChatMeMainTabView: View {
                 .tabItem {
                     Label("Réglages", systemImage: "gearshape.fill")
                 }
+                .badge(vm.missedCallsCount)
                 .tag(ChatMeViewModel.MainTab.settings)
         }
         .tint(ChatMePalette.electricBlue)

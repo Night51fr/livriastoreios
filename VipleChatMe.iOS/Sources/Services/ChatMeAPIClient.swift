@@ -424,10 +424,18 @@ public final class ChatMeAPIClient {
 
     private var isAppForegroundActive: Bool {
         #if canImport(UIKit)
-        return UIApplication.shared.applicationState == .active
+        return UIApplication.shared.applicationState != .background
         #else
         return true
         #endif
+    }
+
+    public func ensureWebSocketConnected() {
+        guard isAppForegroundActive, let token = bearerToken, !token.isEmpty else { return }
+        if let ws = webSocketTask, ws.state == .running {
+            return
+        }
+        connectWebSocket()
     }
 
     public func connectWebSocket() {
