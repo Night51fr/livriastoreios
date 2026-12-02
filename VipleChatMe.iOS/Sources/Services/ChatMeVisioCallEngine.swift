@@ -128,12 +128,21 @@ public final class ChatMeVisioCallEngine: ObservableObject {
         pingTask = nil
 
         if let ws = webSocketTask {
-            Task {
-                try? await ws.send(.string("{\"type\":\"hangup\"}"))
-                ws.cancel(with: .normalClosure, reason: nil)
+            webSocketTask = nil
+            #if canImport(UIKit)
+            let inBg = UIApplication.shared.applicationState != .active
+            #else
+            let inBg = false
+            #endif
+            if inBg || ws.state != .running {
+                (ws as URLSessionTask).cancel()
+            } else {
+                Task {
+                    try? await ws.send(.string("{\"type\":\"hangup\"}"))
+                    ws.cancel(with: .normalClosure, reason: nil)
+                }
             }
         }
-        webSocketTask = nil
         activeRoomCode = ""
         isRelayConnected = false
         peerJoinedRoom = false
@@ -142,6 +151,7 @@ public final class ChatMeVisioCallEngine: ObservableObject {
         cameraCaptureBox.stop()
         #endif
         audioStreamBox.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
     private func sendMediaStateJSON() {
@@ -224,6 +234,35 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
     private var playerNode: AVAudioPlayerNode?
     private var playbackFormat: AVAudioFormat?
     private var muted: Bool = false
+    private var interruptionObserver: NSObjectProtocol?
+    private var bgObserver: NSObjectProtocol?
+
+    init() {
+        #if canImport(UIKit)
+        bgObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.stop()
+        }
+        #endif
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] notif in
+            let typeVal = notif.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            if typeVal == AVAudioSession.InterruptionType.began.rawValue {
+                self?.stop()
+            }
+        }
+    }
+
+    deinit {
+        if let o = interruptionObserver { NotificationCenter.default.removeObserver(o) }
+        if let b = bgObserver { NotificationCenter.default.removeObserver(b) }
+    }
 
     func setMuted(_ isMuted: Bool) {
         queue.async { [weak self] in
@@ -324,9 +363,44 @@ public final class VisioCameraCaptureBox: NSObject, AVCaptureVideoDataOutputSamp
     public var onCapturedJPEGFrame: (@Sendable (Data) -> Void)?
 
     private let queue = DispatchQueue(label: "com.viplenetwork.chatme.visio.camera")
-    private let ciContext = CIContext()
+    // Utilise le rendu CPU CoreImage pour éviter tout kill iOS gpus_ReturnNotPermittedKillClient (0xdeadfa11) lors d'une mise en arrière-plan
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: true])
+    private let stateLock = NSLock()
+    private var isSuspendedInBackground: Bool = false
     private var currentFront: Bool? = nil
     private var lastFrameSentTime: CFTimeInterval = 0
+    private var bgObserver: NSObjectProtocol?
+    private var fgObserver: NSObjectProtocol?
+
+    public override init() {
+        super.init()
+        bgObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.stateLock.lock()
+            self.isSuspendedInBackground = true
+            self.stateLock.unlock()
+            self.stop()
+        }
+        fgObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.stateLock.lock()
+            self.isSuspendedInBackground = false
+            self.stateLock.unlock()
+        }
+    }
+
+    deinit {
+        if let b = bgObserver { NotificationCenter.default.removeObserver(b) }
+        if let f = fgObserver { NotificationCenter.default.removeObserver(f) }
+    }
 
     public func start(front: Bool) {
         queue.async { [weak self] in
@@ -391,6 +465,11 @@ public final class VisioCameraCaptureBox: NSObject, AVCaptureVideoDataOutputSamp
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
+        stateLock.lock()
+        let suspended = isSuspendedInBackground
+        stateLock.unlock()
+        guard !suspended else { return }
+
         let now = CACurrentMediaTime()
         guard now - lastFrameSentTime >= 0.12, // ~8 ips fluides & sobres en bande passante
               let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {

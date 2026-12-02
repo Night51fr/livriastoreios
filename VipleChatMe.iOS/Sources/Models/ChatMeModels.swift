@@ -423,6 +423,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var themeId: String
     public var disappearingSeconds: Int
     public var mailRteEnabled: Bool
+    public var privateRteEnabled: Bool
     public var pinnedMessageId: Int?
     public var pinnedMessage: ChatMePinnedMessageSummary?
     public var createdById: Int
@@ -444,7 +445,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, title, description, avatarUrl, avatarColor, themeId
-        case disappearingSeconds, mailRteEnabled, pinnedMessageId, pinnedMessage, createdById
+        case disappearingSeconds, mailRteEnabled, privateRteEnabled, pinnedMessageId, pinnedMessage, createdById
         case lastMessageAtUtc, lastMessagePreview, lastSenderId
         case myRole, isPinned, isMuted, isArchived, unreadCount, isOnline
         case peer, members, typingUsers
@@ -461,6 +462,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
         themeId = try c.decodeIfPresent(String.self, forKey: .themeId) ?? "viple_cobalt"
         disappearingSeconds = try c.decodeIfPresent(Int.self, forKey: .disappearingSeconds) ?? 0
         mailRteEnabled = try c.decodeIfPresent(Bool.self, forKey: .mailRteEnabled) ?? false
+        privateRteEnabled = try c.decodeIfPresent(Bool.self, forKey: .privateRteEnabled) ?? false
         pinnedMessageId = try c.decodeIfPresent(Int.self, forKey: .pinnedMessageId)
         pinnedMessage = try c.decodeIfPresent(ChatMePinnedMessageSummary.self, forKey: .pinnedMessage)
         createdById = try c.decodeIfPresent(Int.self, forKey: .createdById) ?? 0
@@ -548,6 +550,8 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
     public var replyTo: ChatMeReplyQuote?
     public var forwardedFromName: String
     public var isMailRteEncrypted: Bool
+    public var isPrivateRte: Bool
+    public var privateRteEnvelopeJson: String?
     public var mrteId: String
     public var mrteVerified: Bool
     public var mrteContainerUrl: String
@@ -563,7 +567,7 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
         case clientMsgId, kind, body, mediaUrl, mediaName, mediaMime, mediaSize
         case durationSeconds, waveform, latitude, longitude, locationLabel
         case poll, sharedContact, replyTo, forwardedFromName
-        case isMailRteEncrypted, mrteId, mrteVerified, mrteContainerUrl
+        case isMailRteEncrypted, isPrivateRte, privateRteEnvelopeJson, mrteId, mrteVerified, mrteContainerUrl
         case editedAtUtc, deletedForEveryone, isStarred, receiptState, reactions, createdAtUtc
     }
 
@@ -593,6 +597,8 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
         replyTo = try c.decodeIfPresent(ChatMeReplyQuote.self, forKey: .replyTo)
         forwardedFromName = try c.decodeIfPresent(String.self, forKey: .forwardedFromName) ?? ""
         isMailRteEncrypted = try c.decodeIfPresent(Bool.self, forKey: .isMailRteEncrypted) ?? false
+        isPrivateRte = try c.decodeIfPresent(Bool.self, forKey: .isPrivateRte) ?? false
+        privateRteEnvelopeJson = try c.decodeIfPresent(String.self, forKey: .privateRteEnvelopeJson)
         mrteId = try c.decodeIfPresent(String.self, forKey: .mrteId) ?? ""
         mrteVerified = try c.decodeIfPresent(Bool.self, forKey: .mrteVerified) ?? false
         mrteContainerUrl = try c.decodeIfPresent(String.self, forKey: .mrteContainerUrl) ?? ""
@@ -781,6 +787,7 @@ public struct ChatMeBootstrapResponse: Codable, Sendable {
     public var ok: Bool
     public var me: ChatMeUser?
     public var isAdmin: Bool?
+    public var canUsePrivateRte: Bool?
     public var conversations: [ChatMeConversation]
     public var contacts: [ChatMeUser]
     public var incomingRequests: [ChatMeUser]

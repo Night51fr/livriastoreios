@@ -10,14 +10,45 @@ import BackgroundTasks
 
 #if canImport(UIKit)
 private final class ChatMeBGRefreshBox: @unchecked Sendable {
-    let task: BGAppRefreshTask
-    init(_ task: BGAppRefreshTask) { self.task = task }
+    private let lock = NSLock()
+    private var didComplete = false
+    private let task: BGAppRefreshTask
+
+    init(_ task: BGAppRefreshTask) {
+        self.task = task
+    }
+
+    func completeOnce(success: Bool) {
+        lock.lock()
+        guard !didComplete else {
+            lock.unlock()
+            return
+        }
+        didComplete = true
+        lock.unlock()
+        task.setTaskCompleted(success: success)
+    }
+}
+
+private final class ChatMeBGRegistrationGuard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var registered = false
+
+    func tryMarkRegistered() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if registered { return false }
+        registered = true
+        return true
+    }
 }
 
 public enum ChatMeBackgroundScheduler {
     public static let refreshTaskId = "com.viplenetwork.chatme.bgrefresh"
+    private static let regGuard = ChatMeBGRegistrationGuard()
 
     nonisolated public static func registerBackgroundRefresh() {
+        guard regGuard.tryMarkRegistered() else { return }
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refreshTaskId, using: nil) { rawTask in
             guard let appRefresh = rawTask as? BGAppRefreshTask else {
                 rawTask.setTaskCompleted(success: false)
@@ -27,20 +58,23 @@ public enum ChatMeBackgroundScheduler {
             scheduleNextRefresh()
 
             let workTask = Task { @MainActor in
+                guard !Task.isCancelled else {
+                    boxed.completeOnce(success: false)
+                    return
+                }
                 await ChatMeNotificationManager.shared.syncMissedNotificationsInBackground()
-                await ChatMeViewModel.shared.refreshBootstrapSilently()
-                boxed.task.setTaskCompleted(success: true)
+                boxed.completeOnce(success: !Task.isCancelled)
             }
-            boxed.task.expirationHandler = {
+            appRefresh.expirationHandler = {
                 workTask.cancel()
-                boxed.task.setTaskCompleted(success: false)
+                boxed.completeOnce(success: false)
             }
         }
     }
 
     nonisolated public static func scheduleNextRefresh() {
         let req = BGAppRefreshTaskRequest(identifier: refreshTaskId)
-        req.earliestBeginDate = Date(timeIntervalSinceNow: 10 * 60)
+        req.earliestBeginDate = Date(timeIntervalSinceNow: 12 * 60)
         try? BGTaskScheduler.shared.submit(req)
     }
 }

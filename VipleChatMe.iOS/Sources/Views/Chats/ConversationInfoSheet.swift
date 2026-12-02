@@ -10,6 +10,7 @@ public struct ConversationInfoSheet: View {
     @State private var selectedThemeId: String = "viple_cobalt"
     @State private var disappearingSeconds: Int = 0
     @State private var mailRteEnabled: Bool = false
+    @State private var privateRteEnabled: Bool = false
 
     public init(conversation: ChatMeConversation) {
         self.conversation = conversation
@@ -103,9 +104,9 @@ public struct ConversationInfoSheet: View {
                 Section {
                     Toggle(isOn: $mailRteEnabled) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Label("Chiffrer avec Cenelis MailRTE", systemImage: "lock.shield.fill")
+                            Label("Chiffrer avec Cenelis MailRTE 1.2", systemImage: "lock.shield.fill")
                                 .font(.system(size: 15, weight: .semibold))
-                            Text("Scelle les nouveaux messages de ce canal dans des conteneurs .mrte signés.")
+                            Text("Protège les messages en temps réel avec Double Ratchet dans des conteneurs .mrte signés.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                         }
@@ -120,8 +121,30 @@ public struct ConversationInfoSheet: View {
                             )
                         }
                     }
+
+                    if vm.canUsePrivateRte {
+                        Toggle(isOn: $privateRteEnabled) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label("Envoyer en Cenelis PrivateRTE", systemImage: "key.shield.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text("Chiffrement intégral sur votre appareil : même Cenelis SA ne possède aucune clé pour lire vos messages.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .tint(Color(chatMeHex: "#10B981"))
+                        .onChange(of: privateRteEnabled) { _, val in
+                            guard val != currentConv.privateRteEnabled else { return }
+                            Task {
+                                await vm.updateConversationSettings(
+                                    conversationId: currentConv.id,
+                                    privateRteEnabled: val
+                                )
+                            }
+                        }
+                    }
                 } header: {
-                    Text("Chiffrement Cenelis MailRTE")
+                    Text("Protection des échanges")
                 }
 
                 Section("Couleurs de la discussion") {
@@ -254,6 +277,7 @@ public struct ConversationInfoSheet: View {
                 selectedThemeId = currentConv.themeId
                 disappearingSeconds = currentConv.disappearingSeconds
                 mailRteEnabled = currentConv.mailRteEnabled
+                privateRteEnabled = currentConv.privateRteEnabled
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

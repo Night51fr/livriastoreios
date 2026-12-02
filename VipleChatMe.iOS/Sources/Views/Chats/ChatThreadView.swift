@@ -29,6 +29,7 @@ public struct ChatThreadView: View {
     @State private var showingGifPicker: Bool = false
     @State private var showingShareContactPicker: Bool = false
     @State private var showingConversationSearchSheet: Bool = false
+    @State private var sendNextAsPrivateRte: Bool = false
 
     private let quickReactions = ["❤️", "😂", "😮", "😢", "😡", "👍"]
     private let quickStickers = ["🔥", "🚀", "🎉", "💎", "⚡", "🥳", "🤝", "💯", "🫶", "🌟", "🙌", "😎"]
@@ -55,7 +56,9 @@ public struct ChatThreadView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                if conversation?.mailRteEnabled == true {
+                if conversation?.privateRteEnabled == true || (vm.canUsePrivateRte && sendNextAsPrivateRte) {
+                    privateRteProtectionBanner
+                } else if conversation?.mailRteEnabled == true {
                     mailRteProtectionBanner
                 }
 
@@ -312,12 +315,37 @@ public struct ChatThreadView: View {
         }
     }
 
+    private var privateRteProtectionBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "key.shield.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color(chatMeHex: "#10B981"))
+            Text("Cenelis PrivateRTE actif · Aucune clé détenue par Cenelis")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+            Spacer()
+            if sendNextAsPrivateRte && conversation?.privateRteEnabled != true {
+                Button {
+                    sendNextAsPrivateRte = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Color(chatMeHex: "#10B981").opacity(0.15))
+    }
+
     private var mailRteProtectionBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "lock.shield.fill")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(ChatMePalette.aquaMint)
-            Text("Chiffré avec Cenelis MailRTE · Conteneurs .mrte actifs")
+            Text("Chiffré avec Cenelis MailRTE 1.2 · Double Ratchet actif")
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
             Spacer()
@@ -607,6 +635,21 @@ public struct ChatThreadView: View {
                 } label: {
                     Label("Partager un contact", systemImage: "person.crop.rectangle.fill")
                 }
+
+                if vm.canUsePrivateRte {
+                    Divider()
+                    Button {
+                        sendNextAsPrivateRte.toggle()
+                        ChatMeHaptics.light()
+                    } label: {
+                        Label(
+                            (sendNextAsPrivateRte || conversation?.privateRteEnabled == true)
+                                ? "Envoyer en PrivateRTE (actif)"
+                                : "Envoyer en PrivateRTE",
+                            systemImage: "key.shield.fill"
+                        )
+                    }
+                }
             } label: {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 26))
@@ -707,8 +750,9 @@ public struct ChatThreadView: View {
             Task { await vm.editMessage(messageId: editMsg.id, newBody: text, in: conversationId) }
         } else {
             let replyId = replyTarget?.id
+            let usePrte = vm.canUsePrivateRte && (sendNextAsPrivateRte || conversation?.privateRteEnabled == true)
             replyTarget = nil
-            Task { await vm.sendText(text, in: conversationId, replyToId: replyId) }
+            Task { await vm.sendText(text, in: conversationId, replyToId: replyId, usePrivateRte: usePrte) }
         }
     }
 }
@@ -737,13 +781,58 @@ private struct MessageBubbleRow: View {
     let onTapLocation: (Double, Double) -> Void
 
     @State private var swipeOffset: CGFloat = 0
+    @State private var showHorizontalReactionsBar: Bool = false
+
+    private var horizontalReactionPickerBar: some View {
+        HStack(spacing: 10) {
+            ForEach(quickReactions, id: \.self) { em in
+                let isSelected = message.reactions.contains(where: { $0.emoji == em && $0.reactedByMe })
+                Button {
+                    ChatMeHaptics.light()
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                        showHorizontalReactionsBar = false
+                    }
+                    onReact(em)
+                } label: {
+                    Text(em)
+                        .font(.system(size: 23))
+                        .padding(6)
+                        .background(
+                            Circle()
+                                .fill(isSelected ? theme.primaryColor.opacity(0.24) : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    showHorizontalReactionsBar = false
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        )
+        .transition(.scale(scale: 0.86, anchor: isMine ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
+    }
 
     var body: some View {
         if message.kind == "system" || message.kind == "call" {
             centeredPill
         } else {
             HStack(alignment: .bottom, spacing: 8) {
-                if isMine { Spacer(minLength: 42) }
+                if isMine { Spacer(minLength: 36) }
 
                 if !isMine && isGroup {
                     ChatMeAvatarView(
@@ -762,46 +851,109 @@ private struct MessageBubbleRow: View {
                             .padding(.leading, 6)
                     }
 
-                    bubbleBody
-                        .contextMenu {
-                            Section("Réagir") {
-                                ForEach(quickReactions, id: \.self) { em in
-                                    Button(em) { onReact(em) }
+                    if showHorizontalReactionsBar && !message.deletedForEveryone {
+                        horizontalReactionPickerBar
+                    }
+
+                    HStack(alignment: .bottom, spacing: 6) {
+                        if isMine && !message.deletedForEveryone {
+                            Button {
+                                ChatMeHaptics.light()
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                    showHorizontalReactionsBar.toggle()
                                 }
+                            } label: {
+                                Image(systemName: "face.smiling")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.secondary.opacity(0.75))
+                                    .padding(4)
                             }
-                            Section("Actions") {
-                                Button { onReply() } label: { Label("Répondre", systemImage: "arrowshape.turn.up.left.fill") }
-                                if !message.body.isEmpty && !message.deletedForEveryone {
-                                    Button {
-                                        #if canImport(UIKit)
-                                        UIPasteboard.general.string = message.body
-                                        #endif
-                                    } label: {
-                                        Label("Copier", systemImage: "doc.on.doc")
-                                    }
-                                }
-                                if message.isMailRteEncrypted {
-                                    Button {
-                                        onInspectMrte()
-                                    } label: {
-                                        Label("Conteneur Cenelis MailRTE (.mrte)", systemImage: "lock.shield.fill")
-                                    }
-                                }
-                                Button { onStar() } label: {
-                                    Label(message.isStarred ? "Retirer des importants" : "Marquer important", systemImage: message.isStarred ? "star.slash.fill" : "star.fill")
-                                }
-                                Button { onPin() } label: { Label("Épingler dans la discussion", systemImage: "pin.fill") }
-                                Button { onForward() } label: { Label("Transférer", systemImage: "arrowshape.turn.up.right.fill") }
-                                if isMine && message.kind == "text" && !message.deletedForEveryone {
-                                    Button { onEdit() } label: { Label("Modifier", systemImage: "pencil") }
-                                }
-                                if isMine && !message.deletedForEveryone {
-                                    Button(role: .destructive) { onDelete() } label: {
-                                        Label("Retirer pour tout le monde", systemImage: "trash.fill")
-                                    }
-                                }
-                            }
+                            .buttonStyle(.plain)
                         }
+
+                        bubbleBody
+                            .onTapGesture(count: 2) {
+                                guard !message.deletedForEveryone else { return }
+                                ChatMeHaptics.light()
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                    showHorizontalReactionsBar.toggle()
+                                }
+                            }
+                            .contextMenu {
+                                ControlGroup {
+                                    ForEach(quickReactions.prefix(4), id: \.self) { em in
+                                        Button {
+                                            onReact(em)
+                                        } label: {
+                                            Text(em)
+                                        }
+                                    }
+                                    Button {
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                            showHorizontalReactionsBar = true
+                                        }
+                                    } label: {
+                                        Image(systemName: "face.smiling")
+                                    }
+                                }
+                                .controlGroupStyle(.compactMenu)
+
+                                Section("Actions") {
+                                    Button {
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                            showHorizontalReactionsBar = true
+                                        }
+                                    } label: {
+                                        Label("Réagir avec un emoji", systemImage: "face.smiling")
+                                    }
+                                    Button { onReply() } label: { Label("Répondre", systemImage: "arrowshape.turn.up.left.fill") }
+                                    if !message.body.isEmpty && !message.deletedForEveryone {
+                                        Button {
+                                            #if canImport(UIKit)
+                                            UIPasteboard.general.string = message.body
+                                            #endif
+                                        } label: {
+                                            Label("Copier", systemImage: "doc.on.doc")
+                                        }
+                                    }
+                                    if message.isMailRteEncrypted {
+                                        Button {
+                                            onInspectMrte()
+                                        } label: {
+                                            Label("Conteneur sécurisé (.mrte)", systemImage: "lock.shield.fill")
+                                        }
+                                    }
+                                    Button { onStar() } label: {
+                                        Label(message.isStarred ? "Retirer des importants" : "Marquer important", systemImage: message.isStarred ? "star.slash.fill" : "star.fill")
+                                    }
+                                    Button { onPin() } label: { Label("Épingler dans la discussion", systemImage: "pin.fill") }
+                                    Button { onForward() } label: { Label("Transférer", systemImage: "arrowshape.turn.up.right.fill") }
+                                    if isMine && message.kind == "text" && !message.deletedForEveryone {
+                                        Button { onEdit() } label: { Label("Modifier", systemImage: "pencil") }
+                                    }
+                                    if isMine && !message.deletedForEveryone {
+                                        Button(role: .destructive) { onDelete() } label: {
+                                            Label("Retirer pour tout le monde", systemImage: "trash.fill")
+                                        }
+                                    }
+                                }
+                            }
+
+                        if !isMine && !message.deletedForEveryone {
+                            Button {
+                                ChatMeHaptics.light()
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                                    showHorizontalReactionsBar.toggle()
+                                }
+                            } label: {
+                                Image(systemName: "face.smiling")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(.secondary.opacity(0.75))
+                                    .padding(4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
 
                     if !message.reactions.isEmpty {
                         reactionsCapsules

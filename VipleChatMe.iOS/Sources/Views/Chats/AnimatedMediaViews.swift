@@ -110,7 +110,10 @@ public struct AnimatedGIFView: UIViewRepresentable {
         Task { @MainActor in
             do {
                 let data = try await ChatMeAPIClient.shared.downloadRawData(from: targetURL)
-                guard let decoded = Self.decodeAnimatedUIImage(from: data) else {
+                let decoded = await Task.detached(priority: .utility) {
+                    Self.decodeAnimatedUIImage(from: data)
+                }.value
+                guard let decoded else {
                     view.spinner.stopAnimating()
                     return
                 }

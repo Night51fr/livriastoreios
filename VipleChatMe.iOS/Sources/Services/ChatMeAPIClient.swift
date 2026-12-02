@@ -24,6 +24,7 @@ public final class ChatMeAPIClient {
     public let livriaBaseAPI = "https://livria.store/api/mobile/v1"
 
     public let session: URLSession
+    public let backgroundSession: URLSession
     private let decoder: JSONDecoder
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveLoopTask: Task<Void, Never>?
@@ -60,9 +61,16 @@ public final class ChatMeAPIClient {
 
     public init() {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 30
-        cfg.timeoutIntervalForResource = 90
+        cfg.timeoutIntervalForRequest = 22
+        cfg.timeoutIntervalForResource = 60
         self.session = URLSession(configuration: cfg)
+
+        let bgCfg = URLSessionConfiguration.ephemeral
+        bgCfg.timeoutIntervalForRequest = 7
+        bgCfg.timeoutIntervalForResource = 10
+        bgCfg.waitsForConnectivity = false
+        self.backgroundSession = URLSession(configuration: bgCfg)
+
         self.decoder = JSONDecoder()
     }
 
@@ -414,8 +422,20 @@ public final class ChatMeAPIClient {
 
     // MARK: - WebSocket Temps Réel (`wss://chatme.viplenetwork.com/ws/chatme`)
 
+    private var isAppForegroundActive: Bool {
+        #if canImport(UIKit)
+        return UIApplication.shared.applicationState == .active
+        #else
+        return true
+        #endif
+    }
+
     public func connectWebSocket() {
-        disconnectWebSocket()
+        guard isAppForegroundActive else {
+            disconnectWebSocket(abruptForBackground: true)
+            return
+        }
+        disconnectWebSocket(abruptForBackground: true)
         guard let token = bearerToken, !token.isEmpty,
               var comps = URLComponents(string: wsBaseURL) else {
             return
@@ -435,23 +455,34 @@ public final class ChatMeAPIClient {
         pingTimerTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 24_000_000_000)
-                guard let self, let ws = self.webSocketTask else { break }
+                guard !Task.isCancelled,
+                      let self,
+                      self.isAppForegroundActive,
+                      let ws = self.webSocketTask,
+                      ws === task,
+                      ws.state == .running else { break }
                 try? await ws.send(.string("{\"type\":\"ping\"}"))
             }
         }
     }
 
-    public func disconnectWebSocket() {
+    public func disconnectWebSocket(abruptForBackground: Bool = false) {
         receiveLoopTask?.cancel()
         receiveLoopTask = nil
         pingTimerTask?.cancel()
         pingTimerTask = nil
-        webSocketTask?.cancel(with: .goingAway, reason: nil)
-        webSocketTask = nil
+        if let ws = webSocketTask {
+            webSocketTask = nil
+            if abruptForBackground || !isAppForegroundActive || ws.state != .running {
+                (ws as URLSessionTask).cancel()
+            } else {
+                ws.cancel(with: .goingAway, reason: nil)
+            }
+        }
     }
 
     private func runWebSocketReceiveLoop(for task: URLSessionWebSocketTask) async {
-        while !Task.isCancelled, self.webSocketTask === task {
+        while !Task.isCancelled, self.webSocketTask === task, isAppForegroundActive {
             do {
                 let message = try await task.receive()
                 let rawData: Data?
@@ -476,9 +507,9 @@ public final class ChatMeAPIClient {
                     self.onRealtimeFrame?(ChatMeRealtimeFrame(type: type, rawDataJSON: subData))
                 }
             } catch {
-                guard !Task.isCancelled, self.webSocketTask === task else { break }
+                guard !Task.isCancelled, self.webSocketTask === task, isAppForegroundActive else { break }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                if !Task.isCancelled, self.bearerToken != nil, self.webSocketTask === task {
+                if !Task.isCancelled, self.bearerToken != nil, self.webSocketTask === task, isAppForegroundActive {
                     self.connectWebSocket()
                 }
                 break

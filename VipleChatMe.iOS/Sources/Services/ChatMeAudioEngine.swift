@@ -105,6 +105,7 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         isRecording = false
         recordingElapsed = 0
         liveWaveformSamples = []
+        deactivateAudioSessionSafely()
     }
 
     public func finishRecording() -> (data: Data, duration: Double, waveform: [Double])? {
@@ -112,6 +113,7 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         meterTask = nil
         guard let rec = recorder, let url = currentRecordingURL else {
             isRecording = false
+            deactivateAudioSessionSafely()
             return nil
         }
         let duration = max(0.5, rec.currentTime)
@@ -124,6 +126,7 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         isRecording = false
         recordingElapsed = 0
         liveWaveformSamples = []
+        deactivateAudioSessionSafely()
 
         defer {
             try? FileManager.default.removeItem(at: url)
@@ -230,6 +233,23 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         playingMessageId = nil
         isPlayingAudio = false
         playbackProgress = 0
+        if !isRecording {
+            deactivateAudioSessionSafely()
+        }
+    }
+
+    public func suspendForBackground() {
+        if isRecording {
+            cancelRecording()
+        }
+        if isPlayingAudio || player != nil {
+            stopPlayback()
+        }
+        deactivateAudioSessionSafely()
+    }
+
+    private func deactivateAudioSessionSafely() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 }
 

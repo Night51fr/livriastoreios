@@ -51,6 +51,7 @@ public final class ChatMeViewModel: ObservableObject {
     // Données principales
     @Published public var me: ChatMeUser = ChatMeUser()
     @Published public var isAdmin: Bool = false
+    @Published public var canUsePrivateRte: Bool = false
     @Published public var conversations: [ChatMeConversation] = []
     @Published public var messagesByConversation: [Int: [ChatMeMessage]] = [:]
     @Published public var contacts: [ChatMeUser] = []
@@ -105,6 +106,15 @@ public final class ChatMeViewModel: ObservableObject {
         }
 
         if let token = api.bearerToken, !token.isEmpty {
+            #if canImport(UIKit)
+            let launchedInBackground = UIApplication.shared.applicationState == .background
+            #else
+            let launchedInBackground = false
+            #endif
+            if launchedInBackground {
+                self.isAuthenticated = true
+                return
+            }
             do {
                 let boot: ChatMeBootstrapResponse = try await api.getJSON("/bootstrap")
                 if boot.ok, let meUser = boot.me {
@@ -115,7 +125,14 @@ public final class ChatMeViewModel: ObservableObject {
                     return
                 }
             } catch {
-                api.bearerToken = nil
+                let code = (error as NSError).code
+                if code == 401 || code == 403 {
+                    api.bearerToken = nil
+                } else {
+                    // Conserver le jeton en cas de coupure réseau temporaire (évite toute déconnexion forcée en arrière-plan)
+                    self.isAuthenticated = true
+                    return
+                }
             }
         }
 
@@ -338,6 +355,7 @@ public final class ChatMeViewModel: ObservableObject {
 
         isAuthenticated = false
         isAdmin = false
+        canUsePrivateRte = false
         me = ChatMeUser()
         conversations = []
         messagesByConversation = [:]
@@ -377,6 +395,8 @@ public final class ChatMeViewModel: ObservableObject {
         if let adm = boot.isAdmin {
             self.isAdmin = adm
         }
+        self.canUsePrivateRte = boot.canUsePrivateRte ?? false
+        Task { await ChatMePrivateRteCrypto.shared.ensureDeviceKeyRegistered(userId: meUser.id) }
         self.conversations = boot.conversations
         self.contacts = boot.contacts
         self.incomingRequests = boot.incomingRequests
@@ -556,7 +576,9 @@ public final class ChatMeViewModel: ObservableObject {
         }
     }
 
-    private func appendOrReplaceMessage(_ msg: ChatMeMessage, in conversationId: Int) {
+    private func appendOrReplaceMessage(_ rawMsg: ChatMeMessage, in conversationId: Int) {
+        var msg = rawMsg
+        ChatMePrivateRteCrypto.shared.hydrateMessage(&msg)
         var list = messagesByConversation[conversationId] ?? []
         if let idx = list.firstIndex(where: { $0.id == msg.id || (!msg.clientMsgId.isEmpty && $0.clientMsgId == msg.clientMsgId) }) {
             list[idx] = msg
@@ -596,8 +618,13 @@ public final class ChatMeViewModel: ObservableObject {
                 URLQueryItem(name: "limit", value: "100")
             ])
             if res.ok {
-                self.messagesByConversation[conversationId] = res.messages
-                if let maxId = res.messages.map(\.id).max() {
+                await ChatMePrivateRteCrypto.shared.ensureDeviceKeyRegistered(userId: me.id)
+                var hydrated = res.messages
+                for i in hydrated.indices {
+                    ChatMePrivateRteCrypto.shared.hydrateMessage(&hydrated[i])
+                }
+                self.messagesByConversation[conversationId] = hydrated
+                if let maxId = hydrated.map(\.id).max() {
                     ChatMeNotificationManager.shared.noteLatestMessageId(maxId)
                 }
             }
@@ -621,18 +648,32 @@ public final class ChatMeViewModel: ObservableObject {
         await api.postFireAndForget("/conversations/\(conversationId)/read")
     }
 
-    public func sendText(_ text: String, in conversationId: Int, replyToId: Int? = nil) async {
+    public func sendText(_ text: String, in conversationId: Int, replyToId: Int? = nil, usePrivateRte: Bool = false) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let clientMsgId = UUID().uuidString.lowercased()
-        var payload: [String: Any] = [
-            "kind": "text",
-            "body": trimmed,
-            "clientMsgId": clientMsgId
-        ]
-        if let replyToId { payload["replyToId"] = replyToId }
+        let convUsesPrte = conversations.first(where: { $0.id == conversationId })?.privateRteEnabled ?? false
+        let shouldSealPrivateRte = canUsePrivateRte && (usePrivateRte || convUsesPrte)
 
         do {
+            var payload: [String: Any] = [
+                "kind": "text",
+                "clientMsgId": clientMsgId
+            ]
+            if let replyToId { payload["replyToId"] = replyToId }
+
+            if shouldSealPrivateRte {
+                let prteEnv = try await ChatMePrivateRteCrypto.shared.sealChatMessage(
+                    userId: me.id,
+                    senderEmail: me.email.isEmpty ? me.vipleMail : me.email,
+                    conversationId: conversationId,
+                    plainText: trimmed
+                )
+                payload["privateRteEnvelope"] = prteEnv
+            } else {
+                payload["body"] = trimmed
+            }
+
             let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: payload)
             if let msg = res.message {
                 appendOrReplaceMessage(msg, in: conversationId)
@@ -989,6 +1030,7 @@ public final class ChatMeViewModel: ObservableObject {
         themeId: String? = nil,
         disappearingSeconds: Int? = nil,
         mailRteEnabled: Bool? = nil,
+        privateRteEnabled: Bool? = nil,
         pinnedMessageId: Int? = nil,
         clearPinned: Bool = false
     ) async {
@@ -998,6 +1040,7 @@ public final class ChatMeViewModel: ObservableObject {
         if let themeId { body["themeId"] = themeId }
         if let disappearingSeconds { body["disappearingSeconds"] = disappearingSeconds }
         if let mailRteEnabled { body["mailRteEnabled"] = mailRteEnabled }
+        if let privateRteEnabled { body["privateRteEnabled"] = privateRteEnabled }
         if let pinnedMessageId { body["pinnedMessageId"] = pinnedMessageId }
 
         if let env: ChatMeConversationEnvelope = try? await api.postJSON("/conversations/\(conversationId)/settings", body: body),

@@ -890,12 +890,12 @@ public struct BlockedUsersListView: View {
 public struct ChatMeCreditsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
-    @State private var showingMailRteInfoSheet: Bool = false
+    @State private var selectedInfoItem: CreditEntry? = nil
 
     public init() {}
 
     private struct CreditEntry: Identifiable {
-        let id = UUID()
+        var id: String { title }
         let icon: String
         let tint: Color
         let title: String
@@ -908,6 +908,9 @@ public struct ChatMeCreditsView: View {
 
     private static let mailRtePlainExplanation =
         "Cenelis MailRTE est la protection conçue par Cenelis SA pour garder vos messages et vos courriers strictement confidentiels. Lorsqu'elle est activée dans une discussion ou un canal, seules les personnes de l'échange peuvent lire ce que vous partagez, et vous gardez à tout moment la possibilité d'en limiter la durée de lecture ou d'en retirer l'accès instantanément."
+
+    private static let privateRtePlainExplanation =
+        "Cenelis PrivateRTE est une version encore plus privée de MailRTE réservée aux comptes autorisés : vos messages et vos courriers sont protégés directement sur vos appareils, et l'entreprise Cenelis SA ne possède aucune clé permettant de les déchiffrer. Seuls vos appareils et ceux de vos correspondants peuvent les lire."
 
     private static let mailRteNewswireUrl =
         "https://newswire.cenelis.com/article/cenelis-mailrte-protocole-chiffrement-temps-reel-post-quantique"
@@ -962,6 +965,16 @@ public struct ChatMeCreditsView: View {
             detailedInfo: mailRtePlainExplanation,
             articleUrlString: mailRteNewswireUrl,
             articleButtonTitle: "Lire l'article sur Cenelis Newswire"
+        ),
+        CreditEntry(
+            icon: "key.shield.fill",
+            tint: Color(chatMeHex: "#10B981"),
+            title: "PrivateRTE",
+            creator: "Cenelis SA",
+            role: "Protection confidentielle sans aucune clé détenue par Cenelis",
+            detailedInfo: privateRtePlainExplanation,
+            articleUrlString: nil,
+            articleButtonTitle: nil
         ),
         CreditEntry(
             icon: "books.vertical.fill",
@@ -1056,7 +1069,7 @@ public struct ChatMeCreditsView: View {
 
                                     if item.detailedInfo != nil {
                                         Button {
-                                            showingMailRteInfoSheet = true
+                                            selectedInfoItem = item
                                         } label: {
                                             Image(systemName: "info.circle.fill")
                                                 .font(.system(size: 20))
@@ -1125,34 +1138,36 @@ public struct ChatMeCreditsView: View {
         }
         .navigationTitle("Crédits")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showingMailRteInfoSheet) {
+        .sheet(item: $selectedInfoItem) { infoItem in
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         HStack(spacing: 12) {
-                            Image(systemName: "lock.shield.fill")
+                            Image(systemName: infoItem.icon)
                                 .font(.system(size: 26, weight: .bold))
-                                .foregroundStyle(ChatMePalette.violetPulse)
+                                .foregroundStyle(infoItem.tint)
                                 .frame(width: 52, height: 52)
                                 .background(
                                     RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                        .fill(ChatMePalette.violetPulse.opacity(0.15))
+                                        .fill(infoItem.tint.opacity(0.15))
                                 )
 
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("MailRTE")
+                                Text(infoItem.title)
                                     .font(.system(size: 20, weight: .black, design: .rounded))
-                                Text("Créé par Cenelis SA")
+                                Text("Créé par \(infoItem.creator)")
                                     .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(ChatMePalette.violetPulse)
+                                    .foregroundStyle(infoItem.tint)
                             }
                         }
 
-                        Text(Self.mailRtePlainExplanation)
-                            .font(.system(size: 15))
-                            .lineSpacing(4)
+                        if let detail = infoItem.detailedInfo {
+                            Text(detail)
+                                .font(.system(size: 15))
+                                .lineSpacing(4)
+                        }
 
-                        if let url = URL(string: Self.mailRteNewswireUrl) {
+                        if let urlStr = infoItem.articleUrlString, let url = URL(string: urlStr) {
                             Link(destination: url) {
                                 Label("Lire l'article complet sur Cenelis Newswire", systemImage: "safari.fill")
                                     .font(.system(size: 14.5, weight: .bold, design: .rounded))
@@ -1169,12 +1184,12 @@ public struct ChatMeCreditsView: View {
                     }
                     .padding(20)
                 }
-                .navigationTitle("À propos de MailRTE")
+                .navigationTitle("À propos de \(infoItem.title)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Fermer") {
-                            showingMailRteInfoSheet = false
+                            selectedInfoItem = nil
                         }
                     }
                 }

@@ -22,6 +22,21 @@ public final class VipleChatMeAppDelegate: NSObject, UIApplicationDelegate {
     ) {
         ChatMeNotificationManager.shared.didReceiveAPNsDeviceToken(deviceToken)
     }
+
+    public func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        if let mid = (userInfo["messageId"] as? Int) ?? (userInfo["messageId"] as? String).flatMap(Int.init), mid > 0 {
+            Task { @MainActor in
+                ChatMeNotificationManager.shared.noteLatestMessageId(mid)
+                completionHandler(.newData)
+            }
+        } else {
+            completionHandler(.noData)
+        }
+    }
 }
 #endif
 
@@ -79,13 +94,22 @@ public struct VipleChatMeApp: App {
                 await vm.bootstrapInitialSession()
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active, vm.isAuthenticated {
-                    ChatMeAPIClient.shared.connectWebSocket()
-                    Task { await vm.refreshBootstrapSilently() }
-                } else if newPhase == .background {
+                switch newPhase {
+                case .active:
+                    if vm.isAuthenticated {
+                        ChatMeAPIClient.shared.connectWebSocket()
+                        Task { await vm.refreshBootstrapSilently() }
+                    }
+                case .inactive:
+                    break
+                case .background:
+                    ChatMeAPIClient.shared.disconnectWebSocket(abruptForBackground: true)
+                    ChatMeAudioEngine.shared.suspendForBackground()
                     #if canImport(UIKit)
                     ChatMeBackgroundScheduler.scheduleNextRefresh()
                     #endif
+                @unknown default:
+                    break
                 }
             }
             .onChange(of: notifManager.pendingConversationDeepLinkId) { _, convId in
