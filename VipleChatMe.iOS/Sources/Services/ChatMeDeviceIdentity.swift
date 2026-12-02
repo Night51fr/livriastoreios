@@ -8,7 +8,7 @@ import UIKit
 public enum ChatMeDeviceIdentity {
     public static let appHeaderName = "VipleChatMe"
     public static let bundleIdentifier = "com.viplenetwork.chatme"
-    public static let clientMarketingVersion = "2026.12.1"
+    public static let clientMarketingVersion = "2026.12.2"
     public static let sharedSuiteName = "group.com.viplenetwork.shared"
     public static let secondaryLivriaSuiteName = "group.store.livria.shared"
 
