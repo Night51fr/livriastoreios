@@ -1,6 +1,12 @@
 import Foundation
 import SwiftUI
 import Combine
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+#if canImport(UserNotifications)
+import UserNotifications
+#endif
 
 // MARK: - Store Central Temps Réel « Viple ChatMe » (`ChatMeViewModel.swift` • Swift 6)
 
@@ -71,6 +77,18 @@ public final class ChatMeViewModel: ObservableObject {
     @Published public var draftsByConversation: [Int: ChatMeConversationDraft] = [:]
     @Published public var translationsByMessageId: [Int: ChatMeInlineTranslation] = [:]
     @Published public var translatingMessageIds: Set<Int> = []
+
+    // Codes OTP (.mrte), Rappels de messages & Suivi de colis Viple Delivery
+    @Published public var otpRoutingDecision: String = "unset"
+    @Published public var showingFirstLaunchOtpPrompt: Bool = false
+    @Published public var otpInterceptedMails: [ChatMeOtpInterceptedMail] = []
+    @Published public var reminders: [ChatMeMessageReminder] = []
+    @Published public var deliverySubscriptions: [ChatMeDeliverySubscription] = []
+    @Published public var highlightedReminderMessageId: Int? = nil
+    private var pendingWidgetDeepLinkURL: URL? = nil
+
+    public static let sharedAppGroupId = "group.com.viplenetwork.shared"
+    public static let widgetFavoritesStorageKey = "viple.chatme.widget.favorites.v1"
 
     private static let persistedDraftsKey = "viple.chatme.conversationDrafts.v2"
     @Published public var contacts: [ChatMeUser] = []
@@ -422,6 +440,13 @@ public final class ChatMeViewModel: ObservableObject {
         scheduledMessagesByConversation = [:]
         translationsByMessageId = [:]
         translatingMessageIds = []
+        otpRoutingDecision = "unset"
+        showingFirstLaunchOtpPrompt = false
+        otpInterceptedMails = []
+        reminders = []
+        deliverySubscriptions = []
+        highlightedReminderMessageId = nil
+        clearWidgetFavoritesCache()
         contacts = []
         incomingRequests = []
         outgoingRequests = []
@@ -493,9 +518,27 @@ public final class ChatMeViewModel: ObservableObject {
             }
             self.scheduledMessagesByConversation = grouped
         }
+        if let rems = boot.reminders {
+            self.reminders = rems
+        }
+        if let otpDec = boot.otpRoutingDecision {
+            self.otpRoutingDecision = otpDec
+            if !serverAdminMode && otpDec == "unset" {
+                self.showingFirstLaunchOtpPrompt = true
+            } else if otpDec != "unset" {
+                self.showingFirstLaunchOtpPrompt = false
+            }
+        }
+        if let otpMails = boot.otpInterceptedMails {
+            self.otpInterceptedMails = otpMails
+        }
+        if let delivSubs = boot.deliverySubscriptions {
+            self.deliverySubscriptions = delivSubs
+        }
         if !boot.themes.isEmpty {
             self.themes = boot.themes
         }
+        syncFavoriteContactsWidget()
     }
 
     private func handleRealtimeFrame(_ frame: ChatMeRealtimeFrame) {
@@ -503,16 +546,18 @@ public final class ChatMeViewModel: ObservableObject {
         case "message.new":
             struct NewMsgPayload: Decodable {
                 let conversationId: Int
+                let silent: Bool?
                 let message: ChatMeMessage
             }
             guard let decoded = try? decoder.decode(NewMsgPayload.self, from: frame.rawDataJSON) else { return }
             appendOrReplaceMessage(decoded.message, in: decoded.conversationId)
             ChatMeNotificationManager.shared.noteLatestMessageId(decoded.message.id)
+            let isSilentDelivery = (decoded.silent == true) || decoded.message.isSilent
 
             if decoded.message.senderId != me.id {
                 if activeOpenConversationId == decoded.conversationId {
                     Task { await markConversationRead(decoded.conversationId) }
-                } else if ChatMeNotificationManager.shared.apnsHexToken.isEmpty {
+                } else if !isSilentDelivery && ChatMeNotificationManager.shared.apnsHexToken.isEmpty {
                     let previewText: String = {
                         switch decoded.message.kind {
                         case "voice": return "🎙️ Message vocal"
@@ -553,6 +598,71 @@ public final class ChatMeViewModel: ObservableObject {
             list[idx].body = "Ce message a été retiré"
             list[idx].mediaUrl = ""
             messagesByConversation[decoded.conversationId] = list
+
+        case "message.purged":
+            struct PurgedPayload: Decodable {
+                let conversationId: Int
+                let messageIds: [Int]
+            }
+            guard let decoded = try? decoder.decode(PurgedPayload.self, from: frame.rawDataJSON) else { return }
+            let purgedSet = Set(decoded.messageIds)
+            if var list = messagesByConversation[decoded.conversationId] {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    list.removeAll { purgedSet.contains($0.id) }
+                    messagesByConversation[decoded.conversationId] = list
+                }
+            }
+            Task { await refreshConversationHeader(decoded.conversationId) }
+
+        case "messages.ephemeral_armed":
+            struct EphemeralArmedPayload: Decodable {
+                let conversationId: Int
+                let messageIds: [Int]
+                let expiresAtUtc: String
+            }
+            guard let decoded = try? decoder.decode(EphemeralArmedPayload.self, from: frame.rawDataJSON),
+                  var list = messagesByConversation[decoded.conversationId] else { return }
+            let armedSet = Set(decoded.messageIds)
+            for i in list.indices where armedSet.contains(list[i].id) {
+                list[i].expiresAtUtc = decoded.expiresAtUtc
+            }
+            messagesByConversation[decoded.conversationId] = list
+
+        case "reminders.updated":
+            struct RemindersSyncPayload: Decodable {
+                let reminders: [ChatMeMessageReminder]
+            }
+            guard let decoded = try? decoder.decode(RemindersSyncPayload.self, from: frame.rawDataJSON) else { return }
+            self.reminders = decoded.reminders
+
+        case "reminder.fired":
+            struct ReminderFiredPayload: Decodable {
+                let reminder: ChatMeMessageReminder?
+                let reminders: [ChatMeMessageReminder]?
+                let conversationId: Int
+                let messageId: Int
+            }
+            guard let decoded = try? decoder.decode(ReminderFiredPayload.self, from: frame.rawDataJSON) else { return }
+            if let list = decoded.reminders {
+                self.reminders = list
+            }
+            ChatMeHaptics.medium()
+            if let rem = decoded.reminder {
+                showToast("⏰ Rappel · \(rem.senderName) : \(rem.messageSnippet)")
+            } else {
+                showToast("⏰ Rappel de message arrivé à échéance")
+            }
+            Task { await refreshConversationHeader(decoded.conversationId) }
+
+        case "settings.updated":
+            struct SettingsUpdatedPayload: Decodable {
+                let otpRoutingDecision: String?
+            }
+            if let decoded = try? decoder.decode(SettingsUpdatedPayload.self, from: frame.rawDataJSON),
+               let dec = decoded.otpRoutingDecision {
+                self.otpRoutingDecision = dec
+                if dec != "unset" { self.showingFirstLaunchOtpPrompt = false }
+            }
 
         case "scheduled.updated":
             struct ScheduledSyncPayload: Decodable {
@@ -803,7 +913,7 @@ public final class ChatMeViewModel: ObservableObject {
         await api.postFireAndForget("/conversations/\(conversationId)/read")
     }
 
-    public func sendText(_ text: String, in conversationId: Int, replyToId: Int? = nil, usePrivateRte: Bool = false) async {
+    public func sendText(_ text: String, in conversationId: Int, replyToId: Int? = nil, usePrivateRte: Bool = false, isSilent: Bool = false) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let clientMsgId = UUID().uuidString.lowercased()
@@ -813,7 +923,8 @@ public final class ChatMeViewModel: ObservableObject {
         do {
             var payload: [String: Any] = [
                 "kind": "text",
-                "clientMsgId": clientMsgId
+                "clientMsgId": clientMsgId,
+                "isSilent": isSilent
             ]
             if let replyToId { payload["replyToId"] = replyToId }
 
@@ -877,7 +988,8 @@ public final class ChatMeViewModel: ObservableObject {
         at scheduledDate: Date,
         in conversationId: Int,
         replyToId: Int? = nil,
-        usePrivateRte: Bool = false
+        usePrivateRte: Bool = false,
+        isSilent: Bool = false
     ) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -890,7 +1002,8 @@ public final class ChatMeViewModel: ObservableObject {
             var payload: [String: Any] = [
                 "kind": "text",
                 "clientMsgId": clientMsgId,
-                "scheduledAtUtc": isoUtc
+                "scheduledAtUtc": isoUtc,
+                "isSilent": isSilent
             ]
             if let replyToId { payload["replyToId"] = replyToId }
 
@@ -1076,12 +1189,13 @@ public final class ChatMeViewModel: ObservableObject {
         }
     }
 
-    public func sendSticker(_ emojiSticker: String, in conversationId: Int) async {
+    public func sendSticker(_ emojiSticker: String, in conversationId: Int, isSilent: Bool = false) async {
         do {
             let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: [
                 "kind": "sticker",
                 "body": emojiSticker,
-                "clientMsgId": UUID().uuidString.lowercased()
+                "clientMsgId": UUID().uuidString.lowercased(),
+                "isSilent": isSilent
             ])
             if let msg = res.message {
                 appendOrReplaceMessage(msg, in: conversationId)
@@ -1112,14 +1226,15 @@ public final class ChatMeViewModel: ObservableObject {
         }
     }
 
-    public func sendCatalogGif(_ gif: ChatMeGifItem, in conversationId: Int, replyToId: Int? = nil) async {
+    public func sendCatalogGif(_ gif: ChatMeGifItem, in conversationId: Int, replyToId: Int? = nil, isSilent: Bool = false) async {
         var payload: [String: Any] = [
             "kind": "gif",
             "body": "",
             "mediaUrl": gif.url,
             "mediaName": "\(gif.id).gif",
             "mediaMime": "image/gif",
-            "clientMsgId": UUID().uuidString.lowercased()
+            "clientMsgId": UUID().uuidString.lowercased(),
+            "isSilent": isSilent
         ]
         if let replyToId { payload["replyToId"] = replyToId }
 
@@ -1169,7 +1284,8 @@ public final class ChatMeViewModel: ObservableObject {
         duration: Double,
         waveform: [Double],
         in conversationId: Int,
-        replyToId: Int? = nil
+        replyToId: Int? = nil,
+        isSilent: Bool = false
     ) async {
         let waveJSON = (try? JSONSerialization.data(withJSONObject: waveform)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
         var fields: [String: String] = [
@@ -1178,7 +1294,8 @@ public final class ChatMeViewModel: ObservableObject {
             "kind": "voice",
             "durationSeconds": String(format: "%.2f", duration),
             "waveform": waveJSON,
-            "clientMsgId": UUID().uuidString.lowercased()
+            "clientMsgId": UUID().uuidString.lowercased(),
+            "isSilent": isSilent ? "true" : "false"
         ]
         if let replyToId { fields["replyToId"] = "\(replyToId)" }
 
@@ -1306,7 +1423,8 @@ public final class ChatMeViewModel: ObservableObject {
         explicitKind: String? = nil,
         caption: String,
         in conversationId: Int,
-        replyToId: Int? = nil
+        replyToId: Int? = nil,
+        isSilent: Bool = false
     ) async {
         let inferredKind: String = {
             if let explicitKind, !explicitKind.isEmpty { return explicitKind }
@@ -1323,7 +1441,8 @@ public final class ChatMeViewModel: ObservableObject {
             "conversationId": "\(conversationId)",
             "kind": inferredKind,
             "caption": caption,
-            "clientMsgId": UUID().uuidString.lowercased()
+            "clientMsgId": UUID().uuidString.lowercased(),
+            "isSilent": isSilent ? "true" : "false"
         ]
         if let replyToId { fields["replyToId"] = "\(replyToId)" }
 
@@ -1628,13 +1747,15 @@ public final class ChatMeViewModel: ObservableObject {
         wallpaperPattern: String? = nil,
         customPrimaryHex: String? = nil,
         customSecondaryHex: String? = nil,
-        quickReactionEmoji: String? = nil
+        quickReactionEmoji: String? = nil,
+        ephemeralMode: String? = nil
     ) async {
         var body: [String: Any] = ["clearPinned": clearPinned]
         if let title { body["title"] = title }
         if let description { body["description"] = description }
         if let themeId { body["themeId"] = themeId }
         if let disappearingSeconds { body["disappearingSeconds"] = disappearingSeconds }
+        if let ephemeralMode { body["ephemeralMode"] = ephemeralMode }
         if let mailRteEnabled { body["mailRteEnabled"] = mailRteEnabled }
         if let privateRteEnabled { body["privateRteEnabled"] = privateRteEnabled }
         if let pinnedMessageId { body["pinnedMessageId"] = pinnedMessageId }
@@ -1827,6 +1948,7 @@ public final class ChatMeViewModel: ObservableObject {
             "isFavorite": isFavorite
         ])
         await reloadContacts()
+        syncFavoriteContactsWidget()
     }
 
     // MARK: - 7. Stories 24h & Note Bulle
@@ -2415,6 +2537,285 @@ public final class ChatMeViewModel: ObservableObject {
            let nonce = items["nonce"], !nonce.isEmpty,
            let proof = items["proof"], !proof.isEmpty {
             await completeAdminModeActivation(nonce: nonce, proof: proof)
+            return
+        }
+
+        if host == "open-chat" || host == "chat" || host == "open-conversation" {
+            let convId = Int(items["conversationId"] ?? items["id"] ?? "") ?? 0
+            let peerId = Int(items["peerId"] ?? items["userId"] ?? "") ?? 0
+            guard isAuthenticated else {
+                pendingWidgetDeepLinkURL = url
+                return
+            }
+
+            if convId > 0 {
+                requestOpenConversation(convId, forceRefresh: true)
+            } else if peerId > 0 {
+                if let existing = conversations.first(where: { $0.kind == "direct" && $0.peer?.id == peerId }) {
+                    requestOpenConversation(existing.id, forceRefresh: true)
+                } else if let opened = await startDirectConversation(with: peerId) {
+                    requestOpenConversation(opened.id, forceRefresh: true)
+                }
+            } else {
+                selectedTab = .chats
+            }
+        }
+    }
+
+    public func consumePendingWidgetDeepLinkIfNeeded() async {
+        guard isAuthenticated, let url = pendingWidgetDeepLinkURL else { return }
+        pendingWidgetDeepLinkURL = nil
+        await handleIncomingDeepLinkURL(url)
+    }
+
+    // MARK: - 13. Codes OTP (.mrte), Rappels de Messages, Mode Éphémère, Viple Delivery & Widget Contacts Favoris
+
+    public func setOtpRoutingDecision(enabled: Bool) async {
+        let targetDecision = enabled ? "enabled" : "disabled"
+        self.otpRoutingDecision = targetDecision
+        self.showingFirstLaunchOtpPrompt = false
+
+        do {
+            let res: ChatMeOtpStatusResponse = try await api.postJSON("/otp-routing/decision", body: [
+                "enabled": enabled,
+                "decision": targetDecision
+            ])
+            if res.ok {
+                self.otpRoutingDecision = res.otpRoutingDecision ?? targetDecision
+                if let mails = res.interceptedMails {
+                    self.otpInterceptedMails = mails
+                }
+                ChatMeHaptics.success()
+                showToast(enabled
+                    ? "Vos codes OTP arriveront désormais en .mrte chiffré dans ChatMe"
+                    : "Vos codes OTP resteront dans Viple Mail")
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func reloadInterceptedOtpMails() async {
+        if let res: ChatMeOtpStatusResponse = try? await api.getJSON("/otp-routing/status"), res.ok {
+            if let dec = res.otpRoutingDecision {
+                self.otpRoutingDecision = dec
+            }
+            if let mails = res.interceptedMails {
+                self.otpInterceptedMails = mails
+            }
+        }
+    }
+
+    public func restoreInterceptedOtpMail(interceptId: String) async -> Bool {
+        guard !interceptId.isEmpty else { return false }
+        do {
+            let res: ChatMeOtpStatusResponse = try await api.postJSON("/otp-routing/intercepted/\(interceptId)/restore", body: [:])
+            if res.ok {
+                if let mails = res.interceptedMails {
+                    self.otpInterceptedMails = mails
+                }
+                if let convs = res.conversations {
+                    self.conversations = convs
+                } else {
+                    await refreshBootstrapSilently()
+                }
+                ChatMeHaptics.success()
+                showToast("Mail restauré dans votre boîte de réception Viple Mail")
+                return true
+            } else {
+                showToast(res.error ?? "Impossible de restaurer ce mail.")
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return false
+    }
+
+    public func createMessageReminder(for message: ChatMeMessage, at remindDate: Date, label: String = "") async -> Bool {
+        guard remindDate > Date().addingTimeInterval(5) else {
+            showToast("Choisissez une heure future pour ce rappel.")
+            return false
+        }
+        do {
+            let res: ChatMeRemindersResponse = try await api.postJSON("/messages/\(message.id)/remind", body: [
+                "remindAtUtc": ChatMeDateFormatter.toUTCISOString(remindDate),
+                "label": label
+            ])
+            guard res.ok else {
+                showToast(res.error ?? "Impossible d'enregistrer ce rappel.")
+                return false
+            }
+            if let list = res.reminders {
+                self.reminders = list
+            }
+            scheduleLocalReminderBackup(message: message, at: remindDate)
+            ChatMeHaptics.success()
+            showToast("Rappel programmé pour \(ChatMeDateFormatter.scheduledSummaryText(for: remindDate))")
+            return true
+        } catch {
+            showToast(error.localizedDescription)
+            return false
+        }
+    }
+
+    public func dismissReminder(_ reminderId: Int) async {
+        reminders.removeAll { $0.id == reminderId }
+        if let res: ChatMeRemindersResponse = try? await api.postJSON("/reminders/\(reminderId)/dismiss", body: [:]),
+           let list = res.reminders {
+            reminders = list
+        }
+    }
+
+    public func openReminder(_ reminder: ChatMeMessageReminder) {
+        highlightedReminderMessageId = reminder.messageId
+        requestOpenConversation(reminder.conversationId, forceRefresh: true)
+    }
+
+    private func scheduleLocalReminderBackup(message: ChatMeMessage, at remindDate: Date) {
+        #if canImport(UserNotifications)
+        let interval = max(6, remindDate.timeIntervalSinceNow)
+        let content = UNMutableNotificationContent()
+        content.title = "⏰ Rappel · \(message.senderName)"
+        content.body = message.body.isEmpty ? "Ouvrez ChatMe pour retrouver ce message." : message.body
+        content.sound = .default
+        content.userInfo = [
+            "conversationId": message.conversationId,
+            "messageId": message.id
+        ]
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
+        let req = UNNotificationRequest(identifier: "chatme-local-rem-\(message.id)", content: content, trigger: trigger)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+        #endif
+    }
+
+    public func openVipleDeliveryServiceConversation() async -> ChatMeConversation? {
+        do {
+            let res: ChatMeDeliveryResponse = try await api.postJSON("/delivery/open", body: [:])
+            if let subs = res.subscriptions {
+                self.deliverySubscriptions = subs
+            }
+            if let conv = res.conversation {
+                upsertConversation(conv)
+                return conv
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return nil
+    }
+
+    public func reloadDeliverySubscriptions() async {
+        if let res: ChatMeDeliveryResponse = try? await api.getJSON("/delivery/subscriptions"),
+           res.ok,
+           let subs = res.subscriptions {
+            self.deliverySubscriptions = subs
+        }
+    }
+
+    public func followDeliveryParcel(
+        trackingNumber: String,
+        orderId: Int? = nil,
+        accessCode: String = "",
+        label: String = ""
+    ) async -> ChatMeConversation? {
+        var body: [String: Any] = [
+            "trackingNumber": trackingNumber.trimmingCharacters(in: .whitespacesAndNewlines),
+            "accessCode": accessCode.trimmingCharacters(in: .whitespacesAndNewlines),
+            "label": label.trimmingCharacters(in: .whitespacesAndNewlines)
+        ]
+        if let orderId, orderId > 0 {
+            body["orderId"] = orderId
+        }
+        do {
+            let res: ChatMeDeliveryResponse = try await api.postJSON("/delivery/follow", body: body)
+            guard res.ok else {
+                showToast(res.error ?? "Impossible d'ajouter ce suivi de colis.")
+                return nil
+            }
+            if let subs = res.subscriptions {
+                self.deliverySubscriptions = subs
+            }
+            if let conv = res.conversation {
+                upsertConversation(conv)
+                ChatMeHaptics.success()
+                showToast("Suivi Viple Delivery activé pour ce colis")
+                return conv
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return nil
+    }
+
+    public func unfollowDeliveryParcel(subId: Int) async {
+        deliverySubscriptions.removeAll { $0.id == subId }
+        if let res: ChatMeDeliveryResponse = try? await api.deleteJSON("/delivery/subscriptions/\(subId)"),
+           let subs = res.subscriptions {
+            deliverySubscriptions = subs
+        }
+    }
+
+    public func syncFavoriteContactsWidget() {
+        guard isAuthenticated, !isAdminModeActive else { return }
+        guard let sharedDefaults = UserDefaults(suiteName: Self.sharedAppGroupId) else { return }
+
+        var chosenUsers: [ChatMeUser] = contacts.filter { $0.isFavorite && $0.handle != "chatme" }
+        var seenIds = Set(chosenUsers.map(\.id))
+
+        // Compléter avec les contacts directs épinglés ou récents si l'utilisateur a moins de 8 favoris étoilés
+        for conv in conversations where !conv.isArchived && conv.kind == "direct" {
+            if chosenUsers.count >= 8 { break }
+            if let p = conv.peer, p.id != me.id, p.handle != "chatme", !seenIds.contains(p.id) {
+                seenIds.insert(p.id)
+                chosenUsers.append(p)
+            }
+        }
+        for c in contacts where c.id != me.id && c.handle != "chatme" && !seenIds.contains(c.id) {
+            if chosenUsers.count >= 8 { break }
+            seenIds.insert(c.id)
+            chosenUsers.append(c)
+        }
+
+        let items: [ChatMeWidgetFavoriteItem] = chosenUsers.prefix(8).map { user in
+            let directConv = conversations.first(where: { $0.kind == "direct" && $0.peer?.id == user.id })
+            let short = !user.nickname.isEmpty
+                ? user.nickname
+                : (!user.firstName.isEmpty ? user.firstName : (user.displayName.components(separatedBy: " ").first ?? user.displayName))
+            let parts = user.displayName.split(separator: " ")
+            let initials: String = {
+                if parts.count >= 2 {
+                    return "\(parts[0].prefix(1))\(parts[1].prefix(1))".uppercased()
+                }
+                return String(user.displayName.prefix(2)).uppercased()
+            }()
+            return ChatMeWidgetFavoriteItem(
+                userId: user.id,
+                conversationId: directConv?.id ?? 0,
+                displayName: user.displayName,
+                shortName: short,
+                handle: user.handle,
+                avatarColor: user.avatarColor.isEmpty ? "#1A66FF" : user.avatarColor,
+                initials: initials.isEmpty ? "VP" : initials,
+                isFavorite: user.isFavorite,
+                isOnline: user.isOnline,
+                unreadCount: directConv?.unreadCount ?? 0
+            )
+        }
+
+        if let encoded = try? JSONEncoder().encode(items) {
+            sharedDefaults.set(encoded, forKey: Self.widgetFavoritesStorageKey)
+            #if canImport(WidgetKit)
+            WidgetCenter.shared.reloadAllTimelines()
+            #endif
+        }
+    }
+
+    private func clearWidgetFavoritesCache() {
+        if let sharedDefaults = UserDefaults(suiteName: Self.sharedAppGroupId) {
+            sharedDefaults.removeObject(forKey: Self.widgetFavoritesStorageKey)
+            #if canImport(WidgetKit)
+            WidgetCenter.shared.reloadAllTimelines()
+            #endif
         }
     }
 

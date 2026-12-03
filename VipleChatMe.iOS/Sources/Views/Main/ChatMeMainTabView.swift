@@ -131,6 +131,12 @@ public struct ChatMeMainTabView: View {
             }
             .tint(ChatMePalette.electricBlue)
         }
+        .sheet(isPresented: $vm.showingFirstLaunchOtpPrompt) {
+            FirstLaunchOtpRoutingPromptSheet()
+                .environmentObject(vm)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
         #if canImport(SafariServices)
         .fullScreenCover(
             isPresented: Binding(

@@ -1827,6 +1827,81 @@ public struct ChatMeFeatureAddonsListView: View {
         List {
             Section {
                 NavigationLink {
+                    ChatMeOtpAddonDetailView()
+                        .environmentObject(vm)
+                } label: {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(ChatMePalette.electricBlue.opacity(0.16))
+                                .frame(width: 44, height: 44)
+                            Image(systemName: "key.radiowaves.forward.fill")
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundStyle(ChatMePalette.electricBlue)
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("Codes de vérification (OTP)")
+                                    .font(.system(size: 16, weight: .black, design: .rounded))
+                                let isOtpOn = vm.otpRoutingDecision == "enabled"
+                                Text(isOtpOn ? "Activé" : "Désactivé")
+                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        Capsule().fill(
+                                            isOtpOn
+                                                ? ChatMePalette.onlineGreen.opacity(0.18)
+                                                : Color.secondary.opacity(0.15)
+                                        )
+                                    )
+                                    .foregroundStyle(isOtpOn ? ChatMePalette.onlineGreen : .secondary)
+                            }
+                            Text("Réception en .mrte chiffré dans ChatMe, logo BIMI, suppression à 10 min & restauration mail")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                NavigationLink {
+                    ChatMeDeliveryAddonDetailView()
+                        .environmentObject(vm)
+                } label: {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(ChatMePalette.starAmber.opacity(0.16))
+                                .frame(width: 44, height: 44)
+                            Image(systemName: "shippingbox.and.arrow.backward.fill")
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundStyle(ChatMePalette.starAmber)
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("Suivis de colis Viple Delivery")
+                                    .font(.system(size: 16, weight: .black, design: .rounded))
+                                if !vm.deliverySubscriptions.isEmpty {
+                                    Text("\(vm.deliverySubscriptions.count) suivi(s)")
+                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(ChatMePalette.starAmber.opacity(0.18)))
+                                        .foregroundStyle(ChatMePalette.starAmber)
+                                }
+                            }
+                            Text("Conversation officielle en lecture seule qui prévient dès qu'un colis bouge")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                NavigationLink {
                     ChatMePrivateRteAddonDetailView()
                         .environmentObject(vm)
                 } label: {

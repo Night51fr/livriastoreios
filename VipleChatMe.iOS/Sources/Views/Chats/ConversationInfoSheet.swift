@@ -12,10 +12,12 @@ public struct ConversationInfoSheet: View {
     @Environment(\.colorScheme) private var colorScheme
 
     public let conversation: ChatMeConversation
-    @State private var disappearingSeconds: Int = 0
+    @State private var ephemeralMode: String = "off"
     @State private var mailRteEnabled: Bool = false
     @State private var privateRteEnabled: Bool = false
     @State private var showingThemeStudio: Bool = false
+    @State private var showingOtpRecoverySheet: Bool = false
+    @State private var showingFollowParcelSheet: Bool = false
 
     public init(conversation: ChatMeConversation) {
         self.conversation = conversation
@@ -53,10 +55,26 @@ public struct ConversationInfoSheet: View {
                             isGroup: currentConv.isGroup
                         )
 
-                        Text(currentConv.title)
-                            .font(.system(size: 22, weight: .black, design: .rounded))
+                        HStack(spacing: 6) {
+                            Text(currentConv.title)
+                                .font(.system(size: 22, weight: .black, design: .rounded))
+                            if currentConv.isVerified || currentConv.peer?.isVerified == true {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                            }
+                        }
 
-                        if let peer = currentConv.peer {
+                        if currentConv.isReadOnly {
+                            Text(currentConv.isOtpService
+                                 ? "Conversation officielle de codes OTP (.mrte · lecture seule)"
+                                 : (currentConv.isDeliveryService
+                                     ? "Canal officiel de suivi de colis Viple Delivery (lecture seule)"
+                                     : "Conversation de service en lecture seule"))
+                                .font(.system(size: 13))
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.secondary)
+                        } else if let peer = currentConv.peer {
                             Text("@\(peer.handle) · \(peer.vipleMail)")
                                 .font(.system(size: 13.5))
                                 .foregroundStyle(.secondary)
@@ -73,7 +91,7 @@ public struct ConversationInfoSheet: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        if let peer = currentConv.peer {
+                        if let peer = currentConv.peer, !currentConv.isReadOnly {
                             HStack(spacing: 22) {
                                 quickHeaderCircle(icon: "phone.fill", label: "Audio") {
                                     dismiss()
@@ -196,66 +214,101 @@ public struct ConversationInfoSheet: View {
                     }
                 }
 
-                Section {
-                    Toggle(isOn: $mailRteEnabled) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label("Chiffrer avec Cenelis MailRTE 1.2", systemImage: "lock.shield.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text("Protège les messages en temps réel avec Double Ratchet dans des conteneurs .mrte signés.")
-                                .font(.system(size: 12))
+                if currentConv.isReadOnly {
+                    Section("Service en lecture seule") {
+                        if currentConv.isOtpService {
+                            Label("Chaque code OTP reçu par mail est chiffré en .mrte et s'efface automatiquement après 10 minutes.", systemImage: "lock.shield.fill")
+                                .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(ChatMePalette.aquaMint)
-                    .onChange(of: mailRteEnabled) { _, val in
-                        guard val != currentConv.mailRteEnabled else { return }
-                        Task {
-                            await vm.updateConversationSettings(
-                                conversationId: currentConv.id,
-                                mailRteEnabled: val
-                            )
-                        }
-                    }
 
-                    if vm.canUsePrivateRte {
-                        Toggle(isOn: $privateRteEnabled) {
+                            NavigationLink {
+                                ChatMeOtpAddonDetailView()
+                                    .environmentObject(vm)
+                            } label: {
+                                Label("Un mail détecté à tort ? Restaurer dans Viple Mail", systemImage: "arrow.uturn.backward.circle.fill")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                            }
+                        } else if currentConv.isDeliveryService {
+                            Label("Ce canal officiel vous prévient automatiquement dès qu'un colis Viple Delivery franchit une étape.", systemImage: "shippingbox.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+
+                            Button {
+                                showingFollowParcelSheet = true
+                            } label: {
+                                Label("Suivre un nouveau colis", systemImage: "plus.circle.fill")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                            }
+                        }
+                    }
+                } else {
+                    Section {
+                        Toggle(isOn: $mailRteEnabled) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Label("Envoyer en Cenelis PrivateRTE", systemImage: "key.fill")
+                                Label("Chiffrer avec Cenelis MailRTE 1.2", systemImage: "lock.shield.fill")
                                     .font(.system(size: 15, weight: .semibold))
-                                Text("Chiffrement intégral sur votre appareil : même Cenelis SA ne possède aucune clé pour lire vos messages.")
+                                Text("Protège les messages en temps réel avec Double Ratchet dans des conteneurs .mrte signés.")
                                     .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .tint(Color(chatMeHex: "#10B981"))
-                        .onChange(of: privateRteEnabled) { _, val in
-                            guard val != currentConv.privateRteEnabled else { return }
+                        .tint(ChatMePalette.aquaMint)
+                        .onChange(of: mailRteEnabled) { _, val in
+                            guard val != currentConv.mailRteEnabled else { return }
                             Task {
                                 await vm.updateConversationSettings(
                                     conversationId: currentConv.id,
-                                    privateRteEnabled: val
+                                    mailRteEnabled: val
                                 )
                             }
                         }
-                    }
-                } header: {
-                    Text("Protection des échanges")
-                }
 
-                Section("Messages éphémères") {
-                    Picker("Disparition automatique", selection: $disappearingSeconds) {
-                        Text("Désactivés").tag(0)
-                        Text("24 heures").tag(86_400)
-                        Text("7 jours").tag(604_800)
-                    }
-                    .onChange(of: disappearingSeconds) { _, val in
-                        guard val != currentConv.disappearingSeconds else { return }
-                        Task {
-                            await vm.updateConversationSettings(
-                                conversationId: currentConv.id,
-                                disappearingSeconds: val
-                            )
+                        if vm.canUsePrivateRte {
+                            Toggle(isOn: $privateRteEnabled) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Label("Envoyer en Cenelis PrivateRTE", systemImage: "key.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                    Text("Chiffrement intégral sur votre appareil : même Cenelis SA ne possède aucune clé pour lire vos messages.")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .tint(Color(chatMeHex: "#10B981"))
+                            .onChange(of: privateRteEnabled) { _, val in
+                                guard val != currentConv.privateRteEnabled else { return }
+                                Task {
+                                    await vm.updateConversationSettings(
+                                        conversationId: currentConv.id,
+                                        privateRteEnabled: val
+                                    )
+                                }
+                            }
                         }
+                    } header: {
+                        Text("Protection des échanges")
+                    }
+
+                    Section {
+                        Picker("Mode éphémère", selection: $ephemeralMode) {
+                            Text("Désactivé").tag("off")
+                            Text("Après lecture").tag("after_read")
+                            Text("Après 24 heures").tag("24h")
+                        }
+                        .onChange(of: ephemeralMode) { _, val in
+                            guard val != currentConv.ephemeralMode else { return }
+                            Task {
+                                await vm.updateConversationSettings(
+                                    conversationId: currentConv.id,
+                                    ephemeralMode: val
+                                )
+                            }
+                        }
+                    } header: {
+                        Text("Mode éphémère")
+                    } footer: {
+                        Text("En mode éphémère, les nouveaux messages s'effacent automatiquement après lecture par le destinataire ou au bout de 24 heures.")
                     }
                 }
 
@@ -331,7 +384,7 @@ public struct ConversationInfoSheet: View {
             .navigationTitle("Infos")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
-                disappearingSeconds = currentConv.disappearingSeconds
+                ephemeralMode = currentConv.ephemeralMode.isEmpty ? "off" : currentConv.ephemeralMode
                 mailRteEnabled = currentConv.mailRteEnabled
                 privateRteEnabled = currentConv.privateRteEnabled
             }
@@ -342,6 +395,10 @@ public struct ConversationInfoSheet: View {
             }
             .sheet(isPresented: $showingThemeStudio) {
                 ConversationThemeStudioSheet(conversation: currentConv)
+                    .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingFollowParcelSheet) {
+                FollowDeliveryParcelSheet()
                     .environmentObject(vm)
             }
         }

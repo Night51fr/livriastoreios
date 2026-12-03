@@ -6,10 +6,66 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		CM0000110000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CM0000100000000000000001 /* Assets.xcassets */; };
+		CM0000210000000000000001 /* VipleChatMeWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CM0000220000000000000001 /* VipleChatMeWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		CM0000230000000000000001 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CM0000240000000000000001 /* WidgetKit.framework */; };
+		CM0000250000000000000001 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CM0000260000000000000001 /* SwiftUI.framework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		CM0000270000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = CM00000A0000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CM0000280000000000000001;
+			remoteInfo = VipleChatMeWidgetExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		CM00002A0000000000000001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				CM0000210000000000000001 /* VipleChatMeWidgetExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		CM0000050000000000000001 /* VipleChatMe.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = VipleChatMe.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		CM0000100000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CM0000220000000000000001 /* VipleChatMeWidgetExtension.appex */ = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			includeInIndex = 0;
+			path = VipleChatMeWidgetExtension.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		CM0000240000000000000001 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		CM0000260000000000000001 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+/* End PBXFileReference section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		CM0000010000000000000001 /* Sources */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Sources;
+			sourceTree = "<group>";
+		};
+		CM0000200000000000000001 /* WidgetSources */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = WidgetSources;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -22,6 +78,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CM00002B0000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CM0000230000000000000001 /* WidgetKit.framework in Frameworks */,
+				CM0000250000000000000001 /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -29,7 +94,9 @@
 			isa = PBXGroup;
 			children = (
 				CM0000010000000000000001 /* Sources */,
+				CM0000200000000000000001 /* WidgetSources */,
 				CM0000100000000000000001 /* Assets.xcassets */,
+				CM00002F0000000000000001 /* Frameworks */,
 				CM0000040000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -38,8 +105,18 @@
 			isa = PBXGroup;
 			children = (
 				CM0000050000000000000001 /* VipleChatMe.app */,
+				CM0000220000000000000001 /* VipleChatMeWidgetExtension.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		CM00002F0000000000000001 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				CM0000240000000000000001 /* WidgetKit.framework */,
+				CM0000260000000000000001 /* SwiftUI.framework */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -52,10 +129,12 @@
 				CM0000080000000000000001 /* Sources */,
 				CM0000020000000000000001 /* Frameworks */,
 				CM0000090000000000000001 /* Resources */,
+				CM00002A0000000000000001 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				CM0000290000000000000001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				CM0000010000000000000001 /* Sources */,
@@ -66,6 +145,28 @@
 			productName = VipleChatMe;
 			productReference = CM0000050000000000000001 /* VipleChatMe.app */;
 			productType = "com.apple.product-type.application";
+		};
+		CM0000280000000000000001 /* VipleChatMeWidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CM00002C0000000000000001 /* Build configuration list for PBXNativeTarget "VipleChatMeWidgetExtension" */;
+			buildPhases = (
+				CM00002D0000000000000001 /* Sources */,
+				CM00002B0000000000000001 /* Frameworks */,
+				CM00002E0000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				CM0000200000000000000001 /* WidgetSources */,
+			);
+			name = VipleChatMeWidgetExtension;
+			packageProductDependencies = (
+			);
+			productName = VipleChatMeWidgetExtension;
+			productReference = CM0000220000000000000001 /* VipleChatMeWidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -79,6 +180,9 @@
 				ORGANIZATIONNAME = "Viple Network / Groupe Cenelis";
 				TargetAttributes = {
 					CM0000060000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					CM0000280000000000000001 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -98,6 +202,7 @@
 			projectRoot = "";
 			targets = (
 				CM0000060000000000000001 /* VipleChatMe */,
+				CM0000280000000000000001 /* VipleChatMeWidgetExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -111,6 +216,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CM00002E0000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -121,7 +233,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CM00002D0000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		CM0000290000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CM0000280000000000000001 /* VipleChatMeWidgetExtension */;
+			targetProxy = CM0000270000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		CM00000C0000000000000001 /* Debug */ = {
@@ -156,7 +283,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = VipleChatMe.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 14;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = GA6J42T578;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
@@ -186,7 +313,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = VipleChatMe.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 14;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = GA6J42T578;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
@@ -201,6 +328,62 @@
 				MARKETING_VERSION = 2026.12.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.viplenetwork.chatme;
 				PRODUCT_NAME = "VipleChatMe";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Release;
+		};
+		CM0000300000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = VipleChatMeWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 15;
+				DEVELOPMENT_TEAM = GA6J42T578;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WidgetInfo.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2026.12.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.viplenetwork.chatme.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Debug;
+		};
+		CM0000310000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = VipleChatMeWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 15;
+				DEVELOPMENT_TEAM = GA6J42T578;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WidgetInfo.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2026.12.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.viplenetwork.chatme.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -230,19 +413,16 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-/* End XCConfigurationList section */
-
-/* Begin PBXFileReference section */
-		CM0000110000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CM0000100000000000000001 /* Assets.xcassets */; };
-		CM0000100000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		CM0000050000000000000001 /* VipleChatMe.app */ = {
-			isa = PBXFileReference;
-			explicitFileType = wrapper.application;
-			includeInIndex = 0;
-			path = VipleChatMe.app;
-			sourceTree = BUILT_PRODUCTS_DIR;
+		CM00002C0000000000000001 /* Build configuration list for PBXNativeTarget "VipleChatMeWidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CM0000300000000000000001 /* Debug */,
+				CM0000310000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
 		};
-/* End PBXFileReference section */
+/* End XCConfigurationList section */
 
 	};
 	rootObject = CM00000A0000000000000001 /* Project object */;

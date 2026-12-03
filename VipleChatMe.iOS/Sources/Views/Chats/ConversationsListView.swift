@@ -16,6 +16,7 @@ public struct ConversationsListView: View {
     @State private var showingNoteComposer: Bool = false
     @State private var showingStoryComposer: Bool = false
     @State private var showingStoriesHub: Bool = false
+    @State private var showingRemindersSheet: Bool = false
     @State private var selectedStoryGroup: ChatMeStoryGroup? = nil
 
     public init() {}
@@ -67,6 +68,13 @@ public struct ConversationsListView: View {
                             .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
+
+                        if !vm.reminders.isEmpty {
+                            remindersSummaryBanner
+                                .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 8, trailing: 16))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
                     }
 
                     Section {
@@ -143,6 +151,16 @@ public struct ConversationsListView: View {
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !vm.reminders.isEmpty {
+                        Button {
+                            showingRemindersSheet = true
+                        } label: {
+                            Image(systemName: vm.reminders.contains(where: \.isFired) ? "bell.badge.fill" : "bell.fill")
+                                .font(.system(size: 15.5, weight: .bold))
+                                .foregroundStyle(vm.reminders.contains(where: \.isFired) ? ChatMePalette.starAmber : ChatMePalette.electricBlue)
+                        }
+                    }
+
                     Button {
                         showingStoriesHub = true
                     } label: {
@@ -187,6 +205,13 @@ public struct ConversationsListView: View {
             .sheet(isPresented: $showingNoteComposer) {
                 BubbleNoteComposerSheet()
                     .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingRemindersSheet) {
+                ActiveRemindersSheet { rem in
+                    vm.highlightedReminderMessageId = rem.messageId
+                    navigationPath = [rem.conversationId]
+                }
+                .environmentObject(vm)
             }
             .fullScreenCover(isPresented: $showingStoryComposer) {
                 StoryComposerSheet()
@@ -390,6 +415,89 @@ public struct ConversationsListView: View {
         }
     }
 
+    private var remindersSummaryBanner: some View {
+        let fired = vm.reminders.filter { $0.isFired }
+        let pendingCount = vm.reminders.count - fired.count
+
+        return VStack(spacing: 8) {
+            if let topFired = fired.first {
+                HStack(spacing: 11) {
+                    Image(systemName: "bell.and.waves.left.and.right.fill")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(ChatMePalette.starAmber)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(fired.count > 1 ? "⏰ \(fired.count) messages rappelés à traiter" : "⏰ Rappel · \(topFired.conversationTitle)")
+                            .font(.system(size: 13, weight: .black, design: .rounded))
+                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                        Text("\(topFired.senderName) : \(topFired.messageSnippet)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        vm.highlightedReminderMessageId = topFired.messageId
+                        navigationPath = [topFired.conversationId]
+                    } label: {
+                        Text("Ouvrir")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(ChatMePalette.electricBlue))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        Task { await vm.dismissReminder(topFired.id) }
+                    } label: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(ChatMePalette.onlineGreen)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(ChatMePalette.cardBackground(for: colorScheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(ChatMePalette.starAmber.opacity(0.45), lineWidth: 1.2)
+                        )
+                )
+            } else if pendingCount > 0 {
+                Button {
+                    showingRemindersSheet = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bell.badge.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                        Text(pendingCount == 1 ? "1 rappel de message programmé" : "\(pendingCount) rappels de messages programmés")
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                        Spacer()
+                        Text("Voir")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(ChatMePalette.subtleFill(for: colorScheme))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     private func conversationRow(_ conv: ChatMeConversation) -> some View {
         let hasUnread = conv.unreadCount > 0
         let typingFirst = conv.typingUsers.first
@@ -417,10 +525,25 @@ public struct ConversationsListView: View {
                             .foregroundStyle(ChatMePalette.aquaMint)
                     }
 
-                    if conv.peer?.isVerified == true {
+                    if conv.isVerified || conv.peer?.isVerified == true {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 13))
                             .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+
+                    if conv.hasActiveEphemeralMode {
+                        Image(systemName: "hourglass")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(ChatMePalette.violetPulse)
+                    }
+
+                    if conv.isReadOnly {
+                        Text("Service")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                            .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
                     }
 
                     if conv.isMuted {

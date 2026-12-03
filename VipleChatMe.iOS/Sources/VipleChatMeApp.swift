@@ -150,6 +150,7 @@ public struct VipleChatMeApp: App {
                             vm.requestOpenConversation(convId, forceRefresh: true)
                             notifManager.pendingConversationDeepLinkId = nil
                         }
+                        Task { await vm.consumePendingWidgetDeepLinkIfNeeded() }
                     }
                 }
         }
@@ -212,8 +213,15 @@ private struct ChatMeRootExperienceShellView: View {
             }
         }
         .onChange(of: vm.isBootstrappingLaunch) { _, isBootstrapping in
-            if !isBootstrapping && chatMeMinimumSplashDone && launchStage == .chatMeSplash {
-                withAnimation(.easeInOut(duration: 0.42)) {
+            if !isBootstrapping && (chatMeMinimumSplashDone || vm.pendingNavigationConversationId != nil) && launchStage != .ready {
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    launchStage = .ready
+                }
+            }
+        }
+        .onChange(of: vm.pendingNavigationConversationId) { _, targetId in
+            if targetId != nil && !vm.isBootstrappingLaunch && launchStage != .ready {
+                withAnimation(.easeInOut(duration: 0.25)) {
                     launchStage = .ready
                 }
             }

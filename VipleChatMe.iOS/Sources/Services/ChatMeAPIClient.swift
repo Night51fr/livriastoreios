@@ -166,6 +166,28 @@ public final class ChatMeAPIClient {
         return try decoder.decode(T.self, from: data)
     }
 
+    public func deleteJSON<T: Decodable>(_ path: String) async throws -> T {
+        let raw = path.hasPrefix("http") ? path : "\(baseAPI)\(path)"
+        guard let url = URL(string: raw) else {
+            throw URLError(.badURL)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "DELETE"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        applyHeaders(to: &req)
+
+        let (data, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            if http.statusCode < 500, let decoded = try? decoder.decode(T.self, from: data) {
+                return decoded
+            }
+            throw NSError(domain: "VipleChatMeAPI", code: http.statusCode, userInfo: [
+                NSLocalizedDescriptionKey: Self.extractError(from: data, status: http.statusCode)
+            ])
+        }
+        return try decoder.decode(T.self, from: data)
+    }
+
     public func postFireAndForget(_ path: String, body: [String: Any] = [:]) async {
         let raw = path.hasPrefix("http") ? path : "\(baseAPI)\(path)"
         guard let url = URL(string: raw) else { return }
