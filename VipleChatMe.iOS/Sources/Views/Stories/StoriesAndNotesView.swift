@@ -309,6 +309,8 @@ public struct StoryPlayerFullScreenView: View {
     @State private var storyProgress: CGFloat = 0.0
     @State private var isHoldingPause: Bool = false
     @State private var replyText: String = ""
+    @State private var anonQuestionDraft: String = ""
+    @State private var sendQuestionAnonymously: Bool = true
     @State private var showHeartBurst: Bool = false
     @FocusState private var isReplyFocused: Bool
 
@@ -541,6 +543,50 @@ public struct StoryPlayerFullScreenView: View {
                 .padding(.horizontal, 16)
 
                 Spacer()
+
+                if let item = currentItem, item.hasQuestionBox, liveGroup.author.id != vm.me.id {
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text("❓ \(item.questionPrompt.isEmpty ? "Posez-moi une question !" : item.questionPrompt)")
+                                .font(.system(size: 13.5, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                            Spacer()
+                            Button {
+                                sendQuestionAnonymously.toggle()
+                            } label: {
+                                Text(sendQuestionAnonymously ? "🎭 Anonyme" : "👤 Signé")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(ChatMePalette.violetPulse, in: Capsule())
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            TextField("Écrire une question…", text: $anonQuestionDraft)
+                                .focused($isReplyFocused)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color.white.opacity(0.18), in: Capsule())
+                                .foregroundStyle(.white)
+                            Button("Envoyer") {
+                                let q = anonQuestionDraft
+                                anonQuestionDraft = ""
+                                isReplyFocused = false
+                                Task { _ = await vm.submitStoryQuestion(storyId: item.id, questionText: q, isAnonymous: sendQuestionAnonymously) }
+                            }
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.white, in: Capsule())
+                            .disabled(anonQuestionDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                    }
+                    .padding(14)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.horizontal, 18)
+                }
 
                 if let item = currentItem, item.kind == "image", !item.caption.isEmpty {
                     Text(item.caption)
@@ -859,6 +905,10 @@ public struct StoryComposerSheet: View {
     @State private var musicStickerNormalizedPos: CGPoint = CGPoint(x: 0.5, y: 0.80)
     @StateObject private var studioAudio = StoryAudioPreviewController()
 
+    @State private var storyAudience: String = "everyone"
+    @State private var hasQuestionBox: Bool = false
+    @State private var questionPrompt: String = "Posez-moi une question !"
+    @State private var selectedFilterPreset: ChatMeCameraFilterPreset = .none
     @State private var isPublishing: Bool = false
 
     private let colorPaletteHex = [
@@ -990,6 +1040,35 @@ public struct StoryComposerSheet: View {
             }
 
             Spacer()
+
+            Menu {
+                Section("Audience de la Story") {
+                    Button("🌐 Tout le monde") { storyAudience = "everyone" }
+                    Button("🟢 Cercle Amis proches") { storyAudience = "close_friends" }
+                    Button("📍 Moment public Carte") { storyAudience = "public_map" }
+                }
+                Section("Filtre Caméra") {
+                    ForEach(ChatMeCameraFilterPreset.allCases) { f in
+                        Button(f.title) { selectedFilterPreset = f }
+                    }
+                }
+                Section("Autocollant Q&A") {
+                    Button(hasQuestionBox ? "✓ Retirer la Boîte à questions" : "❓ Ajouter une Boîte à questions anonyme") {
+                        hasQuestionBox.toggle()
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: storyAudience == "close_friends" ? "person.2.circle.fill" : (storyAudience == "public_map" ? "mappin.circle.fill" : "sparkles"))
+                        .foregroundStyle(storyAudience == "close_friends" ? ChatMePalette.onlineGreen : .white)
+                    if hasQuestionBox {
+                        Text("❓").font(.system(size: 12))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 38)
+                .background(Capsule().fill(Color.white.opacity(0.16)))
+            }
 
             PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                 Image(systemName: "photo.on.rectangle.angled")
@@ -1693,18 +1772,26 @@ public struct StoryComposerSheet: View {
             renderer.scale = 2.5
 
             #if canImport(UIKit)
-            if let renderedImage = renderer.uiImage,
-               let jpegData = renderedImage.jpegData(compressionQuality: 0.88) {
-                studioAudio.stop()
-                await vm.publishPhotoStory(
-                    imageData: jpegData,
-                    caption: "",
-                    music: selectedMusic,
-                    locationLabel: attachedLocationLabel
-                )
-                isPublishing = false
-                dismiss()
-                return
+            if let renderedImage = renderer.uiImage {
+                let filtered = selectedFilterPreset.apply(to: renderedImage)
+                if let jpegData = filtered.jpegData(compressionQuality: 0.88) {
+                    studioAudio.stop()
+                    await vm.publishPhotoStory(
+                        imageData: jpegData,
+                        caption: "",
+                        music: selectedMusic,
+                        locationLabel: attachedLocationLabel,
+                        audience: storyAudience,
+                        hasQuestionBox: hasQuestionBox,
+                        questionPrompt: questionPrompt,
+                        latitude: storyAudience == "public_map" ? (ChatMeLocationCoordinator.shared.myCoordinate?.latitude ?? 48.8566) : nil,
+                        longitude: storyAudience == "public_map" ? (ChatMeLocationCoordinator.shared.myCoordinate?.longitude ?? 2.3522) : nil,
+                        filterPreset: selectedFilterPreset.rawValue
+                    )
+                    isPublishing = false
+                    dismiss()
+                    return
+                }
             }
             #endif
             isPublishing = false

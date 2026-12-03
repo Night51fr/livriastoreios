@@ -39,7 +39,7 @@ public struct ChatMeSettingsView: View {
                             UserProfileDetailView(initialUser: vm.me)
                                 .environmentObject(vm)
                         } label: {
-                            Label("Aperçu de mon profil public", systemImage: "person.crop.rectangle.stack.fill")
+                            Label("Aperçu de mon profil public & Vitrine Bento", systemImage: "person.crop.rectangle.stack.fill")
                         }
 
                         Button {
@@ -206,6 +206,57 @@ public struct ChatMeSettingsView: View {
                         }
                     }
 
+                    Section("Réseau Social, Créateur & Communautés") {
+                        NavigationLink {
+                            ChatMeBentoProfileEditorSheet()
+                                .environmentObject(vm)
+                        } label: {
+                            Label("Vitrine Bento, Bannière & Cadres d'avatar", systemImage: "square.grid.2x2.fill")
+                        }
+
+                        NavigationLink {
+                            ChatMeAvatar3DStudioSheet()
+                                .environmentObject(vm)
+                        } label: {
+                            Label("Studio Avatar 3D Expressif", systemImage: "face.smiling.inverse")
+                        }
+
+                        NavigationLink {
+                            ChatMeFriendshipPlanetSheet()
+                                .environmentObject(vm)
+                        } label: {
+                            Label("Planète d'amitié & Flammes Streaks 🔥", systemImage: "globe.europe.africa.fill")
+                        }
+
+                        NavigationLink {
+                            ChatMeCloseFriendsSheet()
+                                .environmentObject(vm)
+                        } label: {
+                            Label("Cercle « Amis proches » 🟢", systemImage: "person.2.circle.fill")
+                        }
+
+                        NavigationLink {
+                            ChatMeMemoriesAndWrappedSheet()
+                                .environmentObject(vm)
+                        } label: {
+                            Label("Souvenirs & ChatMe Wrapped ✨", systemImage: "sparkles.tv.fill")
+                        }
+
+                        NavigationLink {
+                            ChatMeCreatorAnalyticsSheet()
+                                .environmentObject(vm)
+                        } label: {
+                            Label("Statistiques Créateur & Portée 📊", systemImage: "chart.bar.xaxis")
+                        }
+
+                        NavigationLink {
+                            ChatMeStoryQuestionsInboxSheet()
+                                .environmentObject(vm)
+                        } label: {
+                            Label("Boîte à questions Story reçues ❓", systemImage: "questionmark.bubble.fill")
+                        }
+                    }
+
                     Section("Appels, Contenus & Actualités") {
                         NavigationLink {
                             CallsTabView()
@@ -347,7 +398,7 @@ public struct ChatMeSettingsView: View {
                             HStack {
                                 Label("Mises à jour", systemImage: "sparkles.rectangle.stack.fill")
                                 Spacer()
-                                Text("2026.12.3")
+                                Text("2026.12.4")
                                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)

@@ -202,6 +202,75 @@ public struct ChatMeLivriaSocialProfile: Codable, Hashable, Sendable {
     }
 }
 
+public struct ChatMeUserBadge: Codable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var label: String
+    public var icon: String
+    public var colorHex: String
+
+    public init(id: String = "level", label: String = "Membre", icon: String = "sparkles", colorHex: String = "#1A66FF") {
+        self.id = id
+        self.label = label
+        self.icon = icon
+        self.colorHex = colorHex
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, icon, colorHex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "sparkles"
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex) ?? "#1A66FF"
+    }
+}
+
+public struct ChatMeAvatar3DConfig: Codable, Hashable, Sendable {
+    public var skinHex: String
+    public var hairStyle: String
+    public var hairHex: String
+    public var outfitHex: String
+    public var accessory: String
+    public var expressionEmoji: String
+    public var bgHex: String
+
+    public init(
+        skinHex: String = "#F4C29F",
+        hairStyle: String = "modern",
+        hairHex: String = "#2C1D18",
+        outfitHex: String = "#1A66FF",
+        accessory: String = "none",
+        expressionEmoji: String = "😎",
+        bgHex: String = "#0F1E3A"
+    ) {
+        self.skinHex = skinHex
+        self.hairStyle = hairStyle
+        self.hairHex = hairHex
+        self.outfitHex = outfitHex
+        self.accessory = accessory
+        self.expressionEmoji = expressionEmoji
+        self.bgHex = bgHex
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case skinHex, hairStyle, hairHex, outfitHex, accessory, expressionEmoji, bgHex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        skinHex = try c.decodeIfPresent(String.self, forKey: .skinHex) ?? "#F4C29F"
+        hairStyle = try c.decodeIfPresent(String.self, forKey: .hairStyle) ?? "modern"
+        hairHex = try c.decodeIfPresent(String.self, forKey: .hairHex) ?? "#2C1D18"
+        outfitHex = try c.decodeIfPresent(String.self, forKey: .outfitHex) ?? "#1A66FF"
+        accessory = try c.decodeIfPresent(String.self, forKey: .accessory) ?? "none"
+        expressionEmoji = try c.decodeIfPresent(String.self, forKey: .expressionEmoji) ?? "😎"
+        bgHex = try c.decodeIfPresent(String.self, forKey: .bgHex) ?? "#0F1E3A"
+    }
+}
+
 public struct ChatMeUser: Codable, Identifiable, Hashable, Sendable {
     public var id: Int
     public var cid: String
@@ -236,6 +305,28 @@ public struct ChatMeUser: Codable, Identifiable, Hashable, Sendable {
     public var isFavorite: Bool
     public var nickname: String
     public var relationshipStatus: String
+    // Wave 6 Social & Reddit (2026.12.4)
+    public var bannerUrl: String
+    public var bannerTheme: String
+    public var websiteUrl: String
+    public var avatarFrame: String
+    public var avatar3d: ChatMeAvatar3DConfig?
+    public var pinnedPostIds: [Int]
+    public var noteMusicTitle: String
+    public var noteMusicArtist: String
+    public var noteCity: String
+    public var noteAudience: String
+    public var followersCount: Int
+    public var followingCount: Int
+    public var isFollowedByMe: Bool
+    public var isInMyCloseFriends: Bool
+    public var postKarma: Int
+    public var commentKarma: Int
+    public var totalKarma: Int
+    public var socialLevel: Int
+    public var xpScore: Int
+    public var badges: [ChatMeUserBadge]
+    public var recentPosts: [ChatMeFeedPost]
 
     public init(
         id: Int = 0,
@@ -270,7 +361,28 @@ public struct ChatMeUser: Codable, Identifiable, Hashable, Sendable {
         lastSeenUtc: String = "",
         isFavorite: Bool = false,
         nickname: String = "",
-        relationshipStatus: String = "none"
+        relationshipStatus: String = "none",
+        bannerUrl: String = "",
+        bannerTheme: String = "cobalt_aurora",
+        websiteUrl: String = "",
+        avatarFrame: String = "none",
+        avatar3d: ChatMeAvatar3DConfig? = nil,
+        pinnedPostIds: [Int] = [],
+        noteMusicTitle: String = "",
+        noteMusicArtist: String = "",
+        noteCity: String = "",
+        noteAudience: String = "everyone",
+        followersCount: Int = 0,
+        followingCount: Int = 0,
+        isFollowedByMe: Bool = false,
+        isInMyCloseFriends: Bool = false,
+        postKarma: Int = 0,
+        commentKarma: Int = 0,
+        totalKarma: Int = 0,
+        socialLevel: Int = 1,
+        xpScore: Int = 0,
+        badges: [ChatMeUserBadge] = [],
+        recentPosts: [ChatMeFeedPost] = []
     ) {
         self.id = id
         self.cid = cid
@@ -305,6 +417,27 @@ public struct ChatMeUser: Codable, Identifiable, Hashable, Sendable {
         self.isFavorite = isFavorite
         self.nickname = nickname
         self.relationshipStatus = relationshipStatus
+        self.bannerUrl = bannerUrl
+        self.bannerTheme = bannerTheme
+        self.websiteUrl = websiteUrl
+        self.avatarFrame = avatarFrame
+        self.avatar3d = avatar3d
+        self.pinnedPostIds = pinnedPostIds
+        self.noteMusicTitle = noteMusicTitle
+        self.noteMusicArtist = noteMusicArtist
+        self.noteCity = noteCity
+        self.noteAudience = noteAudience
+        self.followersCount = followersCount
+        self.followingCount = followingCount
+        self.isFollowedByMe = isFollowedByMe
+        self.isInMyCloseFriends = isInMyCloseFriends
+        self.postKarma = postKarma
+        self.commentKarma = commentKarma
+        self.totalKarma = totalKarma
+        self.socialLevel = socialLevel
+        self.xpScore = xpScore
+        self.badges = badges
+        self.recentPosts = recentPosts
     }
 
     enum CodingKeys: String, CodingKey {
@@ -313,6 +446,10 @@ public struct ChatMeUser: Codable, Identifiable, Hashable, Sendable {
         case readReceiptsEnabled, onlineVisible, isVerified, isOnline, usesChatMe, isBlockedByMe
         case hobbies, availability, joinReason, favoriteMusic, favoriteBook, locationSharingEnabled
         case gamerHub, livriaSocial, lastSeenUtc, isFavorite, nickname, relationshipStatus
+        case bannerUrl, bannerTheme, websiteUrl, avatarFrame, avatar3d, pinnedPostIds
+        case noteMusicTitle, noteMusicArtist, noteCity, noteAudience
+        case followersCount, followingCount, isFollowedByMe, isInMyCloseFriends
+        case postKarma, commentKarma, totalKarma, socialLevel, xpScore, badges, recentPosts
     }
 
     public init(from decoder: Decoder) throws {
@@ -350,6 +487,27 @@ public struct ChatMeUser: Codable, Identifiable, Hashable, Sendable {
         isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
         nickname = try c.decodeIfPresent(String.self, forKey: .nickname) ?? ""
         relationshipStatus = try c.decodeIfPresent(String.self, forKey: .relationshipStatus) ?? "none"
+        bannerUrl = try c.decodeIfPresent(String.self, forKey: .bannerUrl) ?? ""
+        bannerTheme = try c.decodeIfPresent(String.self, forKey: .bannerTheme) ?? "cobalt_aurora"
+        websiteUrl = try c.decodeIfPresent(String.self, forKey: .websiteUrl) ?? ""
+        avatarFrame = try c.decodeIfPresent(String.self, forKey: .avatarFrame) ?? "none"
+        avatar3d = try c.decodeIfPresent(ChatMeAvatar3DConfig.self, forKey: .avatar3d)
+        pinnedPostIds = try c.decodeIfPresent([Int].self, forKey: .pinnedPostIds) ?? []
+        noteMusicTitle = try c.decodeIfPresent(String.self, forKey: .noteMusicTitle) ?? ""
+        noteMusicArtist = try c.decodeIfPresent(String.self, forKey: .noteMusicArtist) ?? ""
+        noteCity = try c.decodeIfPresent(String.self, forKey: .noteCity) ?? ""
+        noteAudience = try c.decodeIfPresent(String.self, forKey: .noteAudience) ?? "everyone"
+        followersCount = try c.decodeIfPresent(Int.self, forKey: .followersCount) ?? 0
+        followingCount = try c.decodeIfPresent(Int.self, forKey: .followingCount) ?? 0
+        isFollowedByMe = try c.decodeIfPresent(Bool.self, forKey: .isFollowedByMe) ?? false
+        isInMyCloseFriends = try c.decodeIfPresent(Bool.self, forKey: .isInMyCloseFriends) ?? false
+        postKarma = try c.decodeIfPresent(Int.self, forKey: .postKarma) ?? 0
+        commentKarma = try c.decodeIfPresent(Int.self, forKey: .commentKarma) ?? 0
+        totalKarma = try c.decodeIfPresent(Int.self, forKey: .totalKarma) ?? (postKarma + commentKarma)
+        socialLevel = try c.decodeIfPresent(Int.self, forKey: .socialLevel) ?? 1
+        xpScore = try c.decodeIfPresent(Int.self, forKey: .xpScore) ?? 0
+        badges = try c.decodeIfPresent([ChatMeUserBadge].self, forKey: .badges) ?? []
+        recentPosts = try c.decodeIfPresent([ChatMeFeedPost].self, forKey: .recentPosts) ?? []
     }
 }
 
@@ -421,6 +579,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var avatarUrl: String
     public var avatarColor: String
     public var themeId: String
+    public var streakDays: Int
     public var wallpaperUrl: String
     public var bubbleStyle: String
     public var wallpaperPattern: String
@@ -472,7 +631,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var canModerateGroup: Bool { myRole == "admin" || myRole == "owner" || myRole == "moderator" }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, title, description, avatarUrl, avatarColor, themeId, wallpaperUrl
+        case id, kind, title, description, avatarUrl, avatarColor, themeId, streakDays, wallpaperUrl
         case bubbleStyle, wallpaperPattern, customPrimaryHex, customSecondaryHex, quickReactionEmoji
         case wallpaperDimming, wallpaperBlur, fontScale
         case disappearingSeconds, ephemeralMode, isReadOnly, isVerified, serviceBrandDomain
@@ -495,6 +654,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
         avatarUrl = try c.decodeIfPresent(String.self, forKey: .avatarUrl) ?? ""
         avatarColor = try c.decodeIfPresent(String.self, forKey: .avatarColor) ?? "#1A66FF"
         themeId = try c.decodeIfPresent(String.self, forKey: .themeId) ?? "viple_cobalt"
+        streakDays = try c.decodeIfPresent(Int.self, forKey: .streakDays) ?? 0
         wallpaperUrl = try c.decodeIfPresent(String.self, forKey: .wallpaperUrl) ?? ""
         bubbleStyle = try c.decodeIfPresent(String.self, forKey: .bubbleStyle) ?? "modern"
         wallpaperPattern = try c.decodeIfPresent(String.self, forKey: .wallpaperPattern) ?? "none"
@@ -823,6 +983,10 @@ public struct ChatMeStoryItem: Codable, Identifiable, Hashable, Sendable {
     public var musicPreviewUrl: String
     public var musicCoverUrl: String
     public var locationLabel: String
+    public var audience: String
+    public var hasQuestionBox: Bool
+    public var questionPrompt: String
+    public var filterPreset: String
     public var createdAtUtc: String
     public var expiresAtUtc: String
     public var viewedByMe: Bool
@@ -835,6 +999,7 @@ public struct ChatMeStoryItem: Codable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, authorId, kind, caption, backgroundGradient, mediaUrl
         case musicTitle, musicArtist, musicPreviewUrl, musicCoverUrl, locationLabel
+        case audience, hasQuestionBox, questionPrompt, filterPreset
         case createdAtUtc, expiresAtUtc, viewedByMe, myReaction, viewCount
         case likeCount, likedByMe, canDelete
     }
@@ -852,6 +1017,10 @@ public struct ChatMeStoryItem: Codable, Identifiable, Hashable, Sendable {
         musicPreviewUrl = try c.decodeIfPresent(String.self, forKey: .musicPreviewUrl) ?? ""
         musicCoverUrl = try c.decodeIfPresent(String.self, forKey: .musicCoverUrl) ?? ""
         locationLabel = try c.decodeIfPresent(String.self, forKey: .locationLabel) ?? ""
+        audience = try c.decodeIfPresent(String.self, forKey: .audience) ?? "everyone"
+        hasQuestionBox = try c.decodeIfPresent(Bool.self, forKey: .hasQuestionBox) ?? false
+        questionPrompt = try c.decodeIfPresent(String.self, forKey: .questionPrompt) ?? "Posez-moi une question !"
+        filterPreset = try c.decodeIfPresent(String.self, forKey: .filterPreset) ?? "none"
         createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
         expiresAtUtc = try c.decodeIfPresent(String.self, forKey: .expiresAtUtc) ?? ""
         viewedByMe = try c.decodeIfPresent(Bool.self, forKey: .viewedByMe) ?? false
@@ -904,15 +1073,17 @@ public struct ChatMeStoryGroup: Codable, Identifiable, Hashable, Sendable {
     public var id: Int { author.id }
     public var author: ChatMeUser
     public var hasUnseen: Bool
+    public var hasCloseFriendsStory: Bool
     public var items: [ChatMeStoryItem]
 
     enum CodingKeys: String, CodingKey {
-        case author, hasUnseen, items
+        case author, hasUnseen, hasCloseFriendsStory, items
     }
 
-    public init(author: ChatMeUser, hasUnseen: Bool, items: [ChatMeStoryItem]) {
+    public init(author: ChatMeUser, hasUnseen: Bool, hasCloseFriendsStory: Bool = false, items: [ChatMeStoryItem]) {
         self.author = author
         self.hasUnseen = hasUnseen
+        self.hasCloseFriendsStory = hasCloseFriendsStory
         self.items = items
     }
 
@@ -920,6 +1091,7 @@ public struct ChatMeStoryGroup: Codable, Identifiable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         author = try c.decodeIfPresent(ChatMeUser.self, forKey: .author) ?? ChatMeUser()
         hasUnseen = try c.decodeIfPresent(Bool.self, forKey: .hasUnseen) ?? false
+        hasCloseFriendsStory = try c.decodeIfPresent(Bool.self, forKey: .hasCloseFriendsStory) ?? false
         items = try c.decodeIfPresent([ChatMeStoryItem].self, forKey: .items) ?? []
     }
 }
@@ -1222,6 +1394,17 @@ public struct ChatMeBootstrapResponse: Codable, Sendable {
     public var chatFolders: [ChatMeFolder]?
     public var customStickers: [ChatMeCustomSticker]?
     public var themes: [ChatMeThemePreset]
+    public var communities: [ChatMeCommunity]?
+    public var clips: [ChatMeClipItem]?
+    public var instantLive: ChatMeInstantLiveState?
+    public var liveRooms: [ChatMeLiveRoom]?
+    public var customFeeds: [ChatMeCustomFeed]?
+    public var trendingHashtags: [ChatMeTrendingHashtag]?
+    public var streaksPlanet: ChatMeStreaksPlanetResponse?
+    public var collabAlbums: [ChatMeCollabAlbum]?
+    public var mapMoments: [ChatMeMapMoment]?
+    public var closeFriends: [ChatMeUser]?
+    public var storyQuestionsInbox: [ChatMeStoryQuestionItem]?
     public var serverTimeUtc: String?
 }
 
@@ -1624,6 +1807,98 @@ public struct ChatMeFeedReaction: Codable, Hashable, Sendable {
     public var reactedByMe: Bool
 }
 
+public struct ChatMeAwardSummary: Codable, Identifiable, Hashable, Sendable {
+    public var id: String { code }
+    public var code: String
+    public var count: Int
+    public var emoji: String
+
+    enum CodingKeys: String, CodingKey {
+        case code, count, emoji
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decodeIfPresent(String.self, forKey: .code) ?? "gold_star"
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 1
+        emoji = try c.decodeIfPresent(String.self, forKey: .emoji) ?? "🌟"
+    }
+}
+
+public struct ChatMeProductTag: Codable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var kind: String // "livria_book" | "product" | "place"
+    public var label: String
+    public var subtitle: String
+    public var priceText: String
+    public var url: String
+    public var xPercent: Double
+    public var yPercent: Double
+
+    public init(
+        id: String = UUID().uuidString,
+        kind: String = "livria_book",
+        label: String,
+        subtitle: String = "",
+        priceText: String = "",
+        url: String = "",
+        xPercent: Double = 0.5,
+        yPercent: Double = 0.72
+    ) {
+        self.id = id
+        self.kind = kind
+        self.label = label
+        self.subtitle = subtitle
+        self.priceText = priceText
+        self.url = url
+        self.xPercent = xPercent
+        self.yPercent = yPercent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, label, subtitle, priceText, url, xPercent, yPercent
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "product"
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        priceText = try c.decodeIfPresent(String.self, forKey: .priceText) ?? ""
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        xPercent = try c.decodeIfPresent(Double.self, forKey: .xPercent) ?? 0.5
+        yPercent = try c.decodeIfPresent(Double.self, forKey: .yPercent) ?? 0.72
+    }
+}
+
+public struct ChatMeQuotedPostSummary: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var authorName: String
+    public var authorHandle: String
+    public var title: String
+    public var body: String
+    public var mediaUrl: String
+    public var communityId: Int
+    public var createdAtUtc: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, authorName, authorHandle, title, body, mediaUrl, communityId, createdAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        authorName = try c.decodeIfPresent(String.self, forKey: .authorName) ?? ""
+        authorHandle = try c.decodeIfPresent(String.self, forKey: .authorHandle) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        mediaUrl = try c.decodeIfPresent(String.self, forKey: .mediaUrl) ?? ""
+        communityId = try c.decodeIfPresent(Int.self, forKey: .communityId) ?? 0
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+    }
+}
+
 public struct ChatMeFeedComment: Codable, Identifiable, Hashable, Sendable {
     public var id: Int
     public var postId: Int
@@ -1631,9 +1906,15 @@ public struct ChatMeFeedComment: Codable, Identifiable, Hashable, Sendable {
     public var body: String
     public var createdAtUtc: String
     public var canDelete: Bool
+    public var parentCommentId: Int
+    public var score: Int
+    public var myVote: Int
+    public var isOp: Bool
+    public var isAcceptedAnswer: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, postId, author, body, createdAtUtc, canDelete
+        case parentCommentId, score, myVote, isOp, isAcceptedAnswer
     }
 
     public init(from decoder: Decoder) throws {
@@ -1644,6 +1925,11 @@ public struct ChatMeFeedComment: Codable, Identifiable, Hashable, Sendable {
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
         createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
         canDelete = try c.decodeIfPresent(Bool.self, forKey: .canDelete) ?? false
+        parentCommentId = try c.decodeIfPresent(Int.self, forKey: .parentCommentId) ?? 0
+        score = try c.decodeIfPresent(Int.self, forKey: .score) ?? 1
+        myVote = try c.decodeIfPresent(Int.self, forKey: .myVote) ?? 0
+        isOp = try c.decodeIfPresent(Bool.self, forKey: .isOp) ?? false
+        isAcceptedAnswer = try c.decodeIfPresent(Bool.self, forKey: .isAcceptedAnswer) ?? false
     }
 }
 
@@ -1668,12 +1954,53 @@ public struct ChatMeFeedPost: Codable, Identifiable, Hashable, Sendable {
     public var comments: [ChatMeFeedComment]
     public var canDelete: Bool
     public var createdAtUtc: String
+    // Wave 6 Social & Reddit (2026.12.4)
+    public var communityId: Int
+    public var communitySlug: String
+    public var communityTitle: String
+    public var communityEmoji: String
+    public var authorMemberFlair: String
+    public var authorMemberFlairColor: String
+    public var postFlair: String
+    public var postFlairColor: String
+    public var isSpoiler: Bool
+    public var isAma: Bool
+    public var amaRole: String
+    public var isMegathread: Bool
+    public var isPinnedInCommunity: Bool
+    public var isLocked: Bool
+    public var isAnonymous: Bool
+    public var moderationState: String
+    public var isResolved: Bool
+    public var acceptedCommentId: Int
+    public var upvotes: Int
+    public var downvotes: Int
+    public var voteScore: Int
+    public var myVote: Int
+    public var awards: [ChatMeAwardSummary]
+    public var repostOfPostId: Int
+    public var crosspostOfPostId: Int
+    public var quotedPost: ChatMeQuotedPostSummary?
+    public var repostsCount: Int
+    public var threadGroupId: String
+    public var threadIndex: Int
+    public var tags: [ChatMeProductTag]
+    public var viewsCount: Int
+    public var filterPreset: String
+    public var canModerate: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, kind, isOfficialNews, visibility, title, summary, body
         case mediaUrl, mediaMime, category, newsArticleId, author
         case likesCount, likedByMe, myReactionEmoji, reactions
         case commentsCount, comments, canDelete, createdAtUtc
+        case communityId, communitySlug, communityTitle, communityEmoji
+        case authorMemberFlair, authorMemberFlairColor, postFlair, postFlairColor
+        case isSpoiler, isAma, amaRole, isMegathread, isPinnedInCommunity, isLocked
+        case isAnonymous, moderationState, isResolved, acceptedCommentId
+        case upvotes, downvotes, voteScore, myVote, awards
+        case repostOfPostId, crosspostOfPostId, quotedPost, repostsCount
+        case threadGroupId, threadIndex, tags, viewsCount, filterPreset, canModerate
     }
 
     public init(from decoder: Decoder) throws {
@@ -1698,12 +2025,46 @@ public struct ChatMeFeedPost: Codable, Identifiable, Hashable, Sendable {
         comments = try c.decodeIfPresent([ChatMeFeedComment].self, forKey: .comments) ?? []
         canDelete = try c.decodeIfPresent(Bool.self, forKey: .canDelete) ?? false
         createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+        communityId = try c.decodeIfPresent(Int.self, forKey: .communityId) ?? 0
+        communitySlug = try c.decodeIfPresent(String.self, forKey: .communitySlug) ?? ""
+        communityTitle = try c.decodeIfPresent(String.self, forKey: .communityTitle) ?? ""
+        communityEmoji = try c.decodeIfPresent(String.self, forKey: .communityEmoji) ?? ""
+        authorMemberFlair = try c.decodeIfPresent(String.self, forKey: .authorMemberFlair) ?? ""
+        authorMemberFlairColor = try c.decodeIfPresent(String.self, forKey: .authorMemberFlairColor) ?? "#00C9B1"
+        postFlair = try c.decodeIfPresent(String.self, forKey: .postFlair) ?? ""
+        postFlairColor = try c.decodeIfPresent(String.self, forKey: .postFlairColor) ?? "#1A66FF"
+        isSpoiler = try c.decodeIfPresent(Bool.self, forKey: .isSpoiler) ?? false
+        isAma = try c.decodeIfPresent(Bool.self, forKey: .isAma) ?? false
+        amaRole = try c.decodeIfPresent(String.self, forKey: .amaRole) ?? ""
+        isMegathread = try c.decodeIfPresent(Bool.self, forKey: .isMegathread) ?? false
+        isPinnedInCommunity = try c.decodeIfPresent(Bool.self, forKey: .isPinnedInCommunity) ?? false
+        isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        isAnonymous = try c.decodeIfPresent(Bool.self, forKey: .isAnonymous) ?? false
+        moderationState = try c.decodeIfPresent(String.self, forKey: .moderationState) ?? "approved"
+        isResolved = try c.decodeIfPresent(Bool.self, forKey: .isResolved) ?? false
+        acceptedCommentId = try c.decodeIfPresent(Int.self, forKey: .acceptedCommentId) ?? 0
+        upvotes = try c.decodeIfPresent(Int.self, forKey: .upvotes) ?? 0
+        downvotes = try c.decodeIfPresent(Int.self, forKey: .downvotes) ?? 0
+        voteScore = try c.decodeIfPresent(Int.self, forKey: .voteScore) ?? (likesCount + upvotes - downvotes)
+        myVote = try c.decodeIfPresent(Int.self, forKey: .myVote) ?? 0
+        awards = try c.decodeIfPresent([ChatMeAwardSummary].self, forKey: .awards) ?? []
+        repostOfPostId = try c.decodeIfPresent(Int.self, forKey: .repostOfPostId) ?? 0
+        crosspostOfPostId = try c.decodeIfPresent(Int.self, forKey: .crosspostOfPostId) ?? 0
+        quotedPost = try c.decodeIfPresent(ChatMeQuotedPostSummary.self, forKey: .quotedPost)
+        repostsCount = try c.decodeIfPresent(Int.self, forKey: .repostsCount) ?? 0
+        threadGroupId = try c.decodeIfPresent(String.self, forKey: .threadGroupId) ?? ""
+        threadIndex = try c.decodeIfPresent(Int.self, forKey: .threadIndex) ?? 0
+        tags = try c.decodeIfPresent([ChatMeProductTag].self, forKey: .tags) ?? []
+        viewsCount = try c.decodeIfPresent(Int.self, forKey: .viewsCount) ?? 1
+        filterPreset = try c.decodeIfPresent(String.self, forKey: .filterPreset) ?? "none"
+        canModerate = try c.decodeIfPresent(Bool.self, forKey: .canModerate) ?? canDelete
     }
 }
 
 public struct ChatMeFeedResponse: Codable, Sendable {
     public var ok: Bool
     public var error: String?
+    public var notice: String?
     public var post: ChatMeFeedPost?
     public var posts: [ChatMeFeedPost]?
 }

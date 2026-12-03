@@ -179,6 +179,8 @@ public struct FriendsLocationMapView: View {
         )
     )
     @State private var selectedPin: ChatMeFriendLocationPin? = nil
+    @State private var selectedMoment: ChatMeMapMoment? = nil
+    @State private var showPublicMoments: Bool = true
     @State private var profileToInspect: ChatMeUser? = nil
     @State private var sharingEnabled: Bool = false
     @State private var selectedDurationMinutes: Int = 0 // 0 = continu, 15, 60, 480
@@ -301,6 +303,32 @@ public struct FriendsLocationMapView: View {
                             .buttonStyle(.plain)
                         }
                     }
+
+                    if showPublicMoments {
+                        ForEach(vm.mapMoments) { moment in
+                            let mCoord = CLLocationCoordinate2D(latitude: moment.latitude, longitude: moment.longitude)
+                            Annotation(moment.placeLabel, coordinate: mCoord) {
+                                Button {
+                                    selectedPin = nil
+                                    selectedMoment = moment
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: moment.kind == "clip" ? "play.rectangle.fill" : "sparkles")
+                                            .font(.system(size: 11, weight: .bold))
+                                        Text(moment.placeLabel)
+                                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .background(ChatMePalette.violetPulse, in: Capsule())
+                                    .shadow(radius: 5)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
                 .mapStyle(selectedMapStyle)
                 .ignoresSafeArea(edges: .top)
@@ -315,7 +343,47 @@ public struct FriendsLocationMapView: View {
 
                     Spacer()
 
-                    if let pin = selectedPin {
+                    if let moment = selectedMoment {
+                        HStack(spacing: 12) {
+                            if let mUrl = ChatMeSocialMediaURL.resolve(moment.mediaUrl), !moment.mediaUrl.isEmpty, moment.kind == "story" {
+                                AsyncImage(url: mUrl) { phase in
+                                    if case .success(let img) = phase {
+                                        img.resizable().scaledToFill()
+                                    } else {
+                                        Color.secondary.opacity(0.2)
+                                    }
+                                }
+                                .frame(width: 54, height: 54)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                            } else {
+                                Image(systemName: "play.rectangle.fill")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 54, height: 54)
+                                    .background(ChatMePalette.violetPulse, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("📍 Moment public · \(moment.placeLabel)")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(ChatMePalette.violetPulse)
+                                Text(moment.author?.displayName ?? "Membre")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                if !moment.caption.isEmpty {
+                                    Text(moment.caption).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                            Spacer()
+                            Button {
+                                selectedMoment = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(14)
+                        .background(ChatMePalette.cardBackground(for: colorScheme), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    } else if let pin = selectedPin {
                         selectedFriendCard(pin)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
@@ -340,9 +408,21 @@ public struct FriendsLocationMapView: View {
                             .font(.system(size: 15, weight: .bold))
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
-                        Task { await vm.reloadFriendsMap() }
+                        showPublicMoments.toggle()
+                    } label: {
+                        Image(systemName: showPublicMoments ? "sparkles" : "sparkles.slash")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(showPublicMoments ? ChatMePalette.violetPulse : .secondary)
+                    }
+                    .accessibilityLabel("Afficher ou masquer les Moments publics")
+
+                    Button {
+                        Task {
+                            await vm.reloadFriendsMap()
+                            await vm.reloadMapMoments()
+                        }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 15, weight: .bold))
@@ -353,6 +433,7 @@ public struct FriendsLocationMapView: View {
                 sharingEnabled = vm.me.locationSharingEnabled
                 locCoordinator.requestAndRefreshLocation(continuous: sharingEnabled)
                 await vm.reloadFriendsMap()
+                await vm.reloadMapMoments()
                 fitInitialRegion()
 
                 // Boucle temps réel de rafraîchissement GPS et amis

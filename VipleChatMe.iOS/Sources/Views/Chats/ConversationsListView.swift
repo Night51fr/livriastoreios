@@ -238,7 +238,7 @@ public struct ConversationsListView: View {
                 .environmentObject(vm)
             }
             .sheet(isPresented: $showingNoteComposer) {
-                BubbleNoteComposerSheet()
+                ChatMeNote24hComposerSheet()
                     .environmentObject(vm)
             }
             .sheet(isPresented: $showingRemindersSheet) {
@@ -329,7 +329,10 @@ public struct ConversationsListView: View {
                         Button {
                             showingNoteComposer = true
                         } label: {
-                            Text(vm.me.noteText.isEmpty ? "+ Votre note" : vm.me.noteText)
+                            let myBubbleText = !vm.me.noteMusicTitle.isEmpty
+                                ? "🎵 \(vm.me.noteMusicTitle)"
+                                : (vm.me.noteText.isEmpty ? "+ Votre note" : vm.me.noteText)
+                            Text(myBubbleText)
                                 .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                                 .lineLimit(1)
                                 .padding(.horizontal, 8)
@@ -441,6 +444,19 @@ public struct ConversationsListView: View {
     private var filterChipsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                NavigationLink {
+                    ChatMeFriendshipPlanetSheet()
+                        .environmentObject(vm)
+                } label: {
+                    Text("🪐 Planète & Flammes")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(ChatMePalette.starAmber.opacity(0.16)))
+                        .foregroundStyle(ChatMePalette.starAmber)
+                }
+                .buttonStyle(.plain)
+
                 ForEach(ChatMeViewModel.ChatFilter.allCases) { filter in
                     let isSelected = vm.activeCustomFolderId == nil && vm.activeChatFilter == filter
                     Button {
@@ -636,6 +652,15 @@ public struct ConversationsListView: View {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 13))
                             .foregroundStyle(ChatMePalette.electricBlue)
+                    }
+
+                    if conv.streakDays > 0 {
+                        Text("🔥\(conv.streakDays)")
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color(chatMeHex: "#FF5722"))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color(chatMeHex: "#FF5722").opacity(0.14), in: Capsule())
                     }
 
                     if conv.hasActiveEphemeralMode {

@@ -14,6 +14,7 @@ public struct UserProfileDetailView: View {
     @State private var showingRemoveConfirm: Bool = false
     @State private var showingBlockConfirm: Bool = false
     @State private var showingReportSheet: Bool = false
+    @State private var showingBentoEditor: Bool = false
 
     public init(initialUser: ChatMeUser) {
         self.initialUser = initialUser
@@ -36,6 +37,12 @@ public struct UserProfileDetailView: View {
                     if !isMe {
                         actionButtonsRow
                     }
+
+                    ChatMeBentoShowcaseSection(
+                        user: profile,
+                        isMe: isMe,
+                        onEditBento: { showingBentoEditor = true }
+                    )
 
                     if hasPersonalizationInfo {
                         personalizationAboutCard
@@ -97,19 +104,48 @@ public struct UserProfileDetailView: View {
             ReportUserSheet(targetUser: profile)
                 .environmentObject(vm)
         }
+        .sheet(isPresented: $showingBentoEditor) {
+            ChatMeBentoProfileEditorSheet()
+                .environmentObject(vm)
+                .onDisappear {
+                    if isMe { profile = vm.me }
+                }
+        }
     }
 
     // MARK: - En-tête Identité + Statut « Utilise ChatMe »
 
+    private var bannerGradientColors: [Color] {
+        switch profile.bannerTheme {
+        case "cyber_violet": return [Color(chatMeHex: "#7C4DFF"), Color(chatMeHex: "#EC4899")]
+        case "solar_gold": return [Color(chatMeHex: "#F59E0B"), Color(chatMeHex: "#EF4444")]
+        case "emerald_mist": return [Color(chatMeHex: "#059669"), Color(chatMeHex: "#00C9B1")]
+        default: return [Color(chatMeHex: "#1A66FF"), Color(chatMeHex: "#00C9B1")]
+        }
+    }
+
     private var identityHeroCard: some View {
         VStack(spacing: 12) {
-            ChatMeAvatarView(
-                name: profile.displayName,
-                avatarUrl: profile.avatarUrl,
-                colorHex: profile.avatarColor,
-                size: 94,
-                isOnline: profile.isOnline
-            )
+            ZStack(alignment: .bottom) {
+                Group {
+                    if let bUrl = ChatMeSocialMediaURL.resolve(profile.bannerUrl), !profile.bannerUrl.isEmpty {
+                        AsyncImage(url: bUrl) { phase in
+                            if case .success(let img) = phase {
+                                img.resizable().scaledToFill()
+                            } else {
+                                LinearGradient(colors: bannerGradientColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                            }
+                        }
+                    } else {
+                        LinearGradient(colors: bannerGradientColors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                }
+                .frame(height: 108)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.bottom, 42)
+
+                ChatMeFramedAvatarView(user: profile, size: 92)
+            }
 
             VStack(spacing: 5) {
                 HStack(spacing: 6) {
@@ -277,6 +313,23 @@ public struct UserProfileDetailView: View {
                             .padding(.vertical, 10)
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
                             .foregroundStyle(ChatMePalette.aquaMint)
+                    }
+
+                    Button {
+                        Task {
+                            if let updated = await vm.toggleFollowUser(userId: profile.id) {
+                                profile = updated
+                            } else {
+                                profile.isFollowedByMe.toggle()
+                            }
+                        }
+                    } label: {
+                        Label(profile.isFollowedByMe ? "Suivi ✓" : "Suivre", systemImage: profile.isFollowedByMe ? "checkmark.circle.fill" : "plus.circle.fill")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ChatMePalette.cardBackground(for: colorScheme)))
+                            .foregroundStyle(profile.isFollowedByMe ? ChatMePalette.onlineGreen : ChatMePalette.violetPulse)
                     }
                 }
             }

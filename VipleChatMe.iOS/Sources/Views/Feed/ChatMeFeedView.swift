@@ -4,30 +4,76 @@ import PhotosUI
 import UIKit
 #endif
 
-// MARK: - Onglet 2 : Le « Fil » (Publications texte, photos, réactions horizontales, commentaires, Stories 24h & Actualités)
+// MARK: - Onglet 2 : Super-Hub Social & Reddit « Fil » (`ChatMe 2026.12.4` — Pour toi, Suivis, c/Communautés, Clips, Instant Live, Lives & Photodump)
+
+private enum FeedHubTab: String, CaseIterable, Identifiable {
+    case forYou = "for_you"
+    case following = "following"
+    case communities = "communities"
+    case clips = "clips"
+    case instantLive = "instant_live"
+    case liveSpaces = "lives"
+    case photodump = "photodump"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .forYou: return "✨ Pour toi"
+        case .following: return "👥 Suivis"
+        case .communities: return "🌐 c/Communautés"
+        case .clips: return "🎬 Clips"
+        case .instantLive: return "⚡ Instant Live"
+        case .liveSpaces: return "🎙️ Lives"
+        case .photodump: return "📸 Photodump"
+        }
+    }
+}
+
+private enum FeedSheetModalRoute: Identifiable {
+    case composePost(quote: ChatMeFeedPost?, crosspost: Bool)
+    case postThread(ChatMeFeedPost)
+    case profile(ChatMeUser)
+    case community(ChatMeCommunity)
+    case note24h
+    case storyQuestionsInbox
+    case friendshipPlanet
+
+    var id: String {
+        switch self {
+        case .composePost(let q, let cp): return "comp_\(q?.id ?? 0)_\(cp)"
+        case .postThread(let p): return "thr_\(p.id)"
+        case .profile(let u): return "prof_\(u.id)"
+        case .community(let c): return "comm_\(c.id)"
+        case .note24h: return "note24h"
+        case .storyQuestionsInbox: return "sqinbox"
+        case .friendshipPlanet: return "planet"
+        }
+    }
+}
+
+private enum FeedFullScreenRoute: Identifiable {
+    case storyComposer
+    case storyPlayer(ChatMeStoryGroup)
+    case clipsFullscreen
+
+    var id: String {
+        switch self {
+        case .storyComposer: return "story_comp"
+        case .storyPlayer(let g): return "story_play_\(g.id)"
+        case .clipsFullscreen: return "clips_fs"
+        }
+    }
+}
 
 public struct ChatMeFeedView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
 
-    @State private var showingPostComposer: Bool = false
-    @State private var openComposerWithPhotoPicker: Bool = false
-    @State private var showingStoryComposer: Bool = false
-    @State private var activeStoryGroup: ChatMeStoryGroup? = nil
-    @State private var selectedProfileUser: ChatMeUser? = nil
-    @State private var commentsSheetPostId: Int? = nil
-    @State private var fullScreenPhotoURL: URL? = nil
-    @State private var reactionPickerPostId: Int? = nil
-
-    private let filterOptions: [(id: String, label: String, icon: String)] = [
-        ("all", "Tout", "sparkles"),
-        ("posts", "Publications", "bubble.left.and.text.bubble.right.fill"),
-        ("news", "Actualités", "newspaper.fill"),
-        ("friends", "Amis", "person.2.fill")
-    ]
-
-    private let quickReactions = ["❤️", "🔥", "😂", "👏", "😮", "👍"]
+    @State private var selectedHubTab: FeedHubTab = .forYou
+    @State private var activeModal: FeedSheetModalRoute? = nil
+    @State private var activeFullScreen: FeedFullScreenRoute? = nil
 
     public init() {}
 
@@ -39,32 +85,55 @@ public struct ChatMeFeedView: View {
 
                 ScrollView {
                     LazyVStack(spacing: 14) {
-                        storiesHorizontalStrip
-                        quickComposerCard
-                        filterPillsBar
+                        hubModeSwitcherBar
 
-                        if vm.feedPosts.isEmpty {
-                            emptyFeedPlaceholder
-                        } else {
-                            ForEach(vm.feedPosts) { post in
-                                feedPostCard(post)
-                                    .padding(.horizontal, 14)
-                            }
+                        switch selectedHubTab {
+                        case .forYou, .following:
+                            storiesAndNotesStrip
+                            trendingHashtagsAndSortBar
+                            quickComposerBanner
+                            postsStreamList
+                        case .communities:
+                            ChatMeCommunitiesSectionView()
+                        case .clips:
+                            ChatMeClipsFeedView(embeddedInFeed: true)
+                                .padding(.horizontal, 12)
+                        case .instantLive:
+                            ChatMeInstantLiveSectionView()
+                        case .liveSpaces:
+                            ChatMeLiveSpacesSectionView()
+                        case .photodump:
+                            ChatMePhotodumpSectionView()
                         }
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 10)
                 }
                 .refreshable {
-                    await vm.reloadStories()
-                    await vm.reloadFeed(filter: vm.activeFeedFilter)
+                    await refreshCurrentFeedSurface()
                 }
             }
-            .navigationTitle("Fil")
+            .navigationTitle("Fil Social")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
-                        openComposerWithPhotoPicker = false
-                        showingPostComposer = true
+                        activeFullScreen = .clipsFullscreen
+                    } label: {
+                        Image(systemName: "play.rectangle.on.rectangle.fill")
+                            .font(.system(size: 15.5, weight: .bold))
+                            .foregroundStyle(ChatMePalette.aquaMint)
+                    }
+                    .accessibilityLabel("Ouvrir ChatMe Clips plein écran")
+
+                    Button {
+                        activeModal = .storyQuestionsInbox
+                    } label: {
+                        Image(systemName: "questionmark.bubble.fill")
+                            .font(.system(size: 15.5, weight: .bold))
+                    }
+                    .accessibilityLabel("Boîte à questions Story")
+
+                    Button {
+                        activeModal = .composePost(quote: nil, crosspost: false)
                     } label: {
                         Image(systemName: "square.and.pencil")
                             .font(.system(size: 16.5, weight: .bold))
@@ -73,297 +142,72 @@ public struct ChatMeFeedView: View {
                 }
             }
             .task {
-                await vm.reloadStories()
-                await vm.reloadFeed(filter: vm.activeFeedFilter)
-
+                await refreshCurrentFeedSurface()
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    try? await Task.sleep(nanoseconds: 12_000_000_000)
                     guard !Task.isCancelled, scenePhase == .active, vm.selectedTab == .feed else { continue }
-                    await vm.reloadStories()
-                    await vm.reloadFeed(filter: vm.activeFeedFilter)
-                }
-            }
-            .onChange(of: vm.selectedTab) { _, tab in
-                if tab == .feed {
-                    Task {
+                    if selectedHubTab == .forYou || selectedHubTab == .following {
                         await vm.reloadStories()
-                        await vm.reloadFeed(filter: vm.activeFeedFilter)
+                        _ = await vm.reloadDiscoverFeed()
                     }
                 }
             }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active && vm.selectedTab == .feed {
-                    Task {
-                        await vm.reloadStories()
-                        await vm.reloadFeed(filter: vm.activeFeedFilter)
-                    }
-                }
-            }
-            .sheet(isPresented: $showingPostComposer) {
-                FeedPostComposerSheet(autoOpenPhotoPicker: openComposerWithPhotoPicker)
+            .sheet(item: $activeModal) { route in
+                FeedSheetRouterHost(route: route)
                     .environmentObject(vm)
             }
-            .fullScreenCover(isPresented: $showingStoryComposer) {
-                StoryComposerSheet()
+            .fullScreenCover(item: $activeFullScreen) { route in
+                FeedFullScreenRouterHost(route: route)
                     .environmentObject(vm)
-            }
-            .fullScreenCover(item: $activeStoryGroup) { group in
-                StoryPlayerFullScreenView(storyGroup: group)
-                    .environmentObject(vm)
-            }
-            .sheet(item: $selectedProfileUser) { user in
-                NavigationStack {
-                    UserProfileDetailView(initialUser: user)
-                        .environmentObject(vm)
-                }
-            }
-            .sheet(isPresented: Binding(
-                get: { commentsSheetPostId != nil },
-                set: { if !$0 { commentsSheetPostId = nil } }
-            )) {
-                if let postId = commentsSheetPostId {
-                    FeedCommentsSheet(postId: postId)
-                        .environmentObject(vm)
-                }
-            }
-            .fullScreenCover(isPresented: Binding(
-                get: { fullScreenPhotoURL != nil },
-                set: { if !$0 { fullScreenPhotoURL = nil } }
-            )) {
-                if let url = fullScreenPhotoURL {
-                    FeedPhotoZoomOverlay(url: url) {
-                        fullScreenPhotoURL = nil
-                    }
-                }
             }
         }
     }
 
-    // MARK: - Bandeau Stories 24h (Votre Story + Toutes les autres Stories actives)
-
-    private var storiesHorizontalStrip: some View {
-        let myStoryGroup = vm.stories.first(where: { $0.author.id == vm.me.id })
-        let otherStoryGroups = vm.stories.filter { $0.author.id != vm.me.id }
-
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 13) {
-                VStack(spacing: 6) {
-                    ZStack(alignment: .bottomTrailing) {
-                        Button {
-                            if let myStoryGroup {
-                                activeStoryGroup = myStoryGroup
-                            } else {
-                                showingStoryComposer = true
-                            }
-                        } label: {
-                            ZStack {
-                                if let myStoryGroup {
-                                    Circle()
-                                        .strokeBorder(
-                                            myStoryGroup.hasUnseen
-                                                ? AnyShapeStyle(ChatMePalette.brandGradient)
-                                                : AnyShapeStyle(ChatMePalette.electricBlue.opacity(0.65)),
-                                            lineWidth: 2.6
-                                        )
-                                        .frame(width: 62, height: 62)
-                                }
-
-                                ChatMeAvatarView(
-                                    name: vm.me.displayName.isEmpty ? "Moi" : vm.me.displayName,
-                                    avatarUrl: vm.me.avatarUrl,
-                                    colorHex: vm.me.avatarColor,
-                                    size: myStoryGroup == nil ? 56 : 54
-                                )
-                            }
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            showingStoryComposer = true
-                        } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 19, weight: .bold))
-                                .foregroundStyle(ChatMePalette.electricBlue)
-                                .background(Circle().fill(ChatMePalette.cardBackground(for: colorScheme)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Text(vm.isAdminModeActive ? "@chatme" : "Ma Story")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
-                        .lineLimit(1)
-                }
-                .frame(width: 72)
-
-                ForEach(otherStoryGroups) { group in
-                    Button {
-                        activeStoryGroup = group
-                    } label: {
-                        VStack(spacing: 6) {
-                            ZStack {
-                                Circle()
-                                    .strokeBorder(
-                                        group.hasUnseen
-                                            ? AnyShapeStyle(ChatMePalette.brandGradient)
-                                            : AnyShapeStyle(Color.secondary.opacity(0.32)),
-                                        lineWidth: 2.6
-                                    )
-                                    .frame(width: 62, height: 62)
-
-                                ChatMeAvatarView(
-                                    name: group.author.displayName,
-                                    avatarUrl: group.author.avatarUrl,
-                                    colorHex: group.author.avatarColor,
-                                    size: 54
-                                )
-                            }
-                            HStack(spacing: 2) {
-                                Text(group.author.displayName)
-                                    .font(.system(size: 11.5, weight: group.hasUnseen ? .bold : .medium, design: .rounded))
-                                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
-                                    .lineLimit(1)
-                                if group.author.isVerified {
-                                    Image(systemName: "checkmark.seal.fill")
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(ChatMePalette.electricBlue)
-                                }
-                            }
-                        }
-                        .frame(width: 72)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                let storyAuthorIds = Set(vm.stories.map(\.author.id))
-                ForEach(vm.contacts.filter { !storyAuthorIds.contains($0.id) && $0.id != vm.me.id }) { friend in
-                    Button {
-                        selectedProfileUser = friend
-                    } label: {
-                        VStack(spacing: 6) {
-                            ZStack(alignment: .top) {
-                                ChatMeAvatarView(
-                                    name: friend.displayName,
-                                    avatarUrl: friend.avatarUrl,
-                                    colorHex: friend.avatarColor,
-                                    size: 56,
-                                    isOnline: friend.isOnline
-                                )
-
-                                if !friend.noteText.isEmpty {
-                                    Text(friend.noteText)
-                                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 3)
-                                        .background(
-                                            Capsule()
-                                                .fill(ChatMePalette.cardBackground(for: colorScheme))
-                                                .shadow(color: .black.opacity(0.14), radius: 4, y: 1)
-                                        )
-                                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
-                                        .offset(y: -8)
-                                }
-                            }
-                            HStack(spacing: 2) {
-                                Text(friend.firstName.isEmpty ? friend.displayName : friend.firstName)
-                                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
-                                    .lineLimit(1)
-                                if friend.isVerified {
-                                    Image(systemName: "checkmark.seal.fill")
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(ChatMePalette.electricBlue)
-                                }
-                            }
-                        }
-                        .frame(width: 72)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 2)
+    private func refreshCurrentFeedSurface() async {
+        await vm.reloadStories()
+        switch selectedHubTab {
+        case .forYou:
+            vm.activeDiscoverMode = "for_you"
+            _ = await vm.reloadDiscoverFeed(mode: "for_you")
+        case .following:
+            vm.activeDiscoverMode = "following"
+            _ = await vm.reloadDiscoverFeed(mode: "following")
+        case .communities:
+            await vm.reloadCommunities()
+            await vm.reloadCustomFeeds()
+        case .clips:
+            await vm.reloadClips()
+        case .instantLive:
+            await vm.reloadInstantLive()
+        case .liveSpaces:
+            await vm.reloadLiveRooms()
+        case .photodump:
+            await vm.reloadCollabAlbums()
         }
     }
 
-    // MARK: - Carte Rapide « Publier dans le Fil »
+    // MARK: - 1. Sélecteur de Modes Social & Reddit
 
-    private var quickComposerCard: some View {
-        HStack(spacing: 12) {
-            ChatMeAvatarView(
-                name: vm.me.displayName.isEmpty ? "Moi" : vm.me.displayName,
-                avatarUrl: vm.me.avatarUrl,
-                colorHex: vm.me.avatarColor,
-                size: 42
-            )
-
-            Button {
-                openComposerWithPhotoPicker = false
-                showingPostComposer = true
-            } label: {
-                HStack {
-                    Text("Partagez un message, une photo ou une actu…")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(
-                    Capsule()
-                        .fill(ChatMePalette.subtleFill(for: colorScheme))
-                )
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                openComposerWithPhotoPicker = true
-                showingPostComposer = true
-            } label: {
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(ChatMePalette.aquaMint)
-                    .frame(width: 40, height: 40)
-                    .background(
-                        Circle()
-                            .fill(ChatMePalette.aquaMint.opacity(0.14))
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Publier une photo")
-        }
-        .padding(13)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(ChatMePalette.cardBackground(for: colorScheme))
-        )
-        .padding(.horizontal, 14)
-    }
-
-    // MARK: - Barre de Filtres (Tout · Publications · Actualités · Amis)
-
-    private var filterPillsBar: some View {
+    private var hubModeSwitcherBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(filterOptions, id: \.id) { opt in
-                    let isSelected = vm.activeFeedFilter == opt.id
+                ForEach(FeedHubTab.allCases) { tab in
+                    let isSelected = selectedHubTab == tab
                     Button {
-                        Task { await vm.reloadFeed(filter: opt.id) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: opt.icon)
-                                .font(.system(size: 12, weight: .bold))
-                            Text(opt.label)
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            selectedHubTab = tab
                         }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? AnyShapeStyle(ChatMePalette.brandGradient) : AnyShapeStyle(ChatMePalette.cardBackground(for: colorScheme)))
-                        )
-                        .foregroundStyle(isSelected ? .white : ChatMePalette.primaryText(for: colorScheme))
+                        Task { await refreshCurrentFeedSurface() }
+                    } label: {
+                        Text(tab.label)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(isSelected ? .white : ChatMePalette.primaryText(for: colorScheme))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .background(
+                                isSelected ? AnyShapeStyle(ChatMePalette.brandGradient) : AnyShapeStyle(ChatMePalette.cardBackground(for: colorScheme)),
+                                in: Capsule()
+                            )
                     }
                     .buttonStyle(.plain)
                 }
@@ -372,651 +216,324 @@ public struct ChatMeFeedView: View {
         }
     }
 
-    private var emptyFeedPlaceholder: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "newspaper.circle.fill")
-                .font(.system(size: 46))
-                .foregroundStyle(ChatMePalette.electricBlue)
-            Text("Aucune publication dans cette vue")
-                .font(.system(size: 17, weight: .bold, design: .rounded))
-            Text("Soyez le premier à partager une photo, une pensée ou une actualité avec vos amis.")
-                .font(.system(size: 13.5))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 42)
-    }
+    // MARK: - 2. Bandeau Stories 24h (Anneau Vert Amis Proches + Bulles Notes Musicales)
 
-    // MARK: - Carte d'une Publication ou d'une Actualité
+    private var storiesAndNotesStrip: some View {
+        let myStoryGroup = vm.stories.first(where: { $0.author.id == vm.me.id })
+        let otherStoryGroups = vm.stories.filter { $0.author.id != vm.me.id }
 
-    private func feedPostCard(_ post: ChatMeFeedPost) -> some View {
-        let author = post.author ?? ChatMeUser(displayName: post.isOfficialNews ? "Équipe ChatMe" : "Membre")
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 13) {
+                // Ma Story + Ma Note 24h musicale
+                VStack(spacing: 5) {
+                    ZStack(alignment: .top) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Button {
+                                if let myStoryGroup {
+                                    activeFullScreen = .storyPlayer(myStoryGroup)
+                                } else {
+                                    activeFullScreen = .storyComposer
+                                }
+                            } label: {
+                                ZStack {
+                                    if let myStoryGroup {
+                                        Circle()
+                                            .strokeBorder(
+                                                myStoryGroup.hasCloseFriendsStory
+                                                    ? AnyShapeStyle(ChatMePalette.onlineGreen)
+                                                    : AnyShapeStyle(ChatMePalette.brandGradient),
+                                                lineWidth: 2.8
+                                            )
+                                            .frame(width: 62, height: 62)
+                                    }
+                                    ChatMeFramedAvatarView(user: vm.me, size: 54)
+                                }
+                            }
+                            .buttonStyle(.plain)
 
-        return VStack(alignment: .leading, spacing: 12) {
-            // En-tête auteur / badge actualité
-            HStack(spacing: 11) {
-                Button {
-                    selectedProfileUser = author
-                } label: {
-                    ChatMeAvatarView(
-                        name: author.displayName,
-                        avatarUrl: author.avatarUrl,
-                        colorHex: author.avatarColor,
-                        size: 42,
-                        isOnline: author.isOnline
-                    )
-                }
-                .buttonStyle(.plain)
+                            Button {
+                                activeFullScreen = .storyComposer
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.system(size: 19, weight: .bold))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                                    .background(Circle().fill(ChatMePalette.cardBackground(for: colorScheme)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 14)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
                         Button {
-                            selectedProfileUser = author
+                            activeModal = .note24h
                         } label: {
-                            Text(author.displayName)
-                                .font(.system(size: 15, weight: .bold, design: .rounded))
-                                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                            let labelText = !vm.me.noteMusicTitle.isEmpty
+                                ? "🎵 \(vm.me.noteMusicTitle)"
+                                : (vm.me.noteText.isEmpty ? "+ Note 24h" : vm.me.noteText)
+                            Text(labelText)
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3.5)
+                                .background(ChatMePalette.cardBackground(for: colorScheme), in: Capsule())
+                                .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text(vm.isAdminModeActive ? "@chatme" : "Ma Story")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .frame(width: 78)
+
+                // Stories actives des autres membres (Anneau vert si Cercle Amis proches)
+                ForEach(otherStoryGroups) { group in
+                    Button {
+                        activeFullScreen = .storyPlayer(group)
+                    } label: {
+                        VStack(spacing: 5) {
+                            ZStack(alignment: .top) {
+                                ZStack {
+                                    Circle()
+                                        .strokeBorder(
+                                            group.hasCloseFriendsStory
+                                                ? AnyShapeStyle(ChatMePalette.onlineGreen)
+                                                : (group.hasUnseen ? AnyShapeStyle(ChatMePalette.brandGradient) : AnyShapeStyle(Color.secondary.opacity(0.32))),
+                                            lineWidth: 2.8
+                                        )
+                                        .frame(width: 62, height: 62)
+
+                                    ChatMeAvatarView(
+                                        name: group.author.displayName,
+                                        avatarUrl: group.author.avatarUrl,
+                                        colorHex: group.author.avatarColor,
+                                        size: 54
+                                    )
+                                }
+                                .padding(.top, 14)
+
+                                if !group.author.noteMusicTitle.isEmpty || !group.author.noteText.isEmpty {
+                                    Text(!group.author.noteMusicTitle.isEmpty ? "🎵 \(group.author.noteMusicTitle)" : group.author.noteText)
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3.5)
+                                        .background(ChatMePalette.cardBackground(for: colorScheme), in: Capsule())
+                                        .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                                }
+                            }
+                            Text(group.author.displayName)
+                                .font(.system(size: 11.5, weight: group.hasUnseen ? .bold : .medium))
                                 .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
-
-                        if author.isVerified || post.isOfficialNews {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(ChatMePalette.electricBlue)
-                        }
-
-                        if post.isOfficialNews {
-                            Text(post.category.isEmpty ? "ACTUALITÉ" : post.category.uppercased())
-                                .font(.system(size: 9.5, weight: .black, design: .rounded))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.15)))
-                                .foregroundStyle(ChatMePalette.electricBlue)
-                        }
+                        .frame(width: 78)
                     }
-
-                    HStack(spacing: 5) {
-                        if !author.handle.isEmpty {
-                            Text("@\(author.handle)")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Text("·")
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(ChatMeDateFormatter.shortRelativeTime(from: post.createdAtUtc))
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                        Image(systemName: post.visibility == "friends" ? "person.2.fill" : "globe")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Spacer()
-
-                if post.canDelete || vm.isAdminModeActive {
-                    Menu {
-                        Button(role: .destructive) {
-                            Task { await vm.deleteFeedPost(postId: post.id) }
-                        } label: {
-                            Label(
-                                vm.isAdminModeActive && !post.canDelete
-                                    ? "Supprimer (Modération Mode Admin)"
-                                    : "Supprimer ma publication",
-                                systemImage: "trash"
-                            )
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(6)
-                    }
+                    .buttonStyle(.plain)
                 }
             }
+            .padding(.horizontal, 14)
+        }
+    }
 
-            // Titre & résumé éventuels (Actualités ou post titré)
-            if !post.title.isEmpty {
-                Text(post.title)
-                    .font(.system(size: 17, weight: .black, design: .rounded))
-                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
-            }
+    // MARK: - 3. Hashtags # Tendances & Tris Reddit (Hot / Récents / Top / Controversés)
 
-            if !post.summary.isEmpty && post.summary != post.body {
-                Text(post.summary)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(ChatMePalette.electricBlue)
-            }
-
-            if !post.body.isEmpty {
-                Text(post.body)
-                    .font(.system(size: 15))
-                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
-                    .lineSpacing(2.5)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            // Photo / Média joint
-            if !post.mediaUrl.isEmpty, let mediaURL = ChatMeAPIClient.shared.resolveMediaURL(post.mediaUrl) {
-                Button {
-                    fullScreenPhotoURL = mediaURL
-                } label: {
-                    AsyncImage(url: mediaURL) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .frame(maxWidth: .infinity)
-                                .frame(minHeight: 180, maxHeight: 340)
-                                .clipped()
-                        case .failure:
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(ChatMePalette.subtleFill(for: colorScheme))
-                                .frame(height: 180)
-                                .overlay(Image(systemName: "photo").font(.title2).foregroundStyle(.secondary))
-                        default:
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(ChatMePalette.subtleFill(for: colorScheme))
-                                .frame(height: 210)
-                                .overlay(ProgressView())
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-
-            // Barre horizontale de réactions emoji (lorsqu'ouverte sur ce post)
-            if reactionPickerPostId == post.id {
-                HStack(spacing: 12) {
-                    ForEach(quickReactions, id: \.self) { emoji in
-                        Button {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
-                                reactionPickerPostId = nil
-                            }
-                            Task { await vm.toggleFeedReaction(postId: post.id, emoji: emoji) }
-                        } label: {
-                            Text(emoji)
-                                .font(.system(size: 24))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 3)
-                                .background(
-                                    Circle()
-                                        .fill(post.myReactionEmoji == emoji ? ChatMePalette.electricBlue.opacity(0.2) : Color.clear)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(
-                    Capsule()
-                        .fill(ChatMePalette.subtleFill(for: colorScheme))
-                )
-                .transition(.scale.combined(with: .opacity))
-            }
-
-            // Pastilles des réactions existantes
-            if !post.reactions.isEmpty {
+    private var trendingHashtagsAndSortBar: some View {
+        VStack(spacing: 8) {
+            if !vm.trendingHashtags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(post.reactions, id: \.emoji) { r in
+                    HStack(spacing: 7) {
+                        if let activeTag = vm.activeHashtagFilter {
                             Button {
-                                Task { await vm.toggleFeedReaction(postId: post.id, emoji: r.emoji) }
+                                vm.activeHashtagFilter = nil
+                                Task { _ = await vm.reloadDiscoverFeed() }
                             } label: {
-                                HStack(spacing: 4) {
-                                    Text(r.emoji)
-                                        .font(.system(size: 13))
-                                    Text("\(r.count)")
-                                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4.5)
-                                .background(
-                                    Capsule()
-                                        .fill(r.reactedByMe ? ChatMePalette.electricBlue.opacity(0.18) : ChatMePalette.subtleFill(for: colorScheme))
-                                )
-                                .foregroundStyle(r.reactedByMe ? ChatMePalette.electricBlue : ChatMePalette.primaryText(for: colorScheme))
+                                Label("\(activeTag) ✕", systemImage: "number")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5.5)
+                                    .background(ChatMePalette.electricBlue, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(vm.trendingHashtags) { item in
+                            Button {
+                                vm.activeHashtagFilter = (vm.activeHashtagFilter == item.tag) ? nil : item.tag
+                                Task { _ = await vm.reloadDiscoverFeed() }
+                            } label: {
+                                Text(item.tag)
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5.5)
+                                    .background(ChatMePalette.electricBlue.opacity(0.12), in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }
                     }
+                    .padding(.horizontal, 14)
                 }
             }
 
-            Divider()
-                .opacity(0.45)
-
-            // Barre d'actions bas de carte (J'aime / Réagir horizontalement · Commenter)
-            HStack(spacing: 18) {
-                Button {
-                    let targetEmoji = post.likedByMe ? post.myReactionEmoji : "❤️"
-                    Task { await vm.toggleFeedReaction(postId: post.id, emoji: targetEmoji.isEmpty ? "❤️" : targetEmoji) }
-                } label: {
-                    HStack(spacing: 6) {
-                        if post.likedByMe && !post.myReactionEmoji.isEmpty && post.myReactionEmoji != "❤️" {
-                            Text(post.myReactionEmoji)
-                                .font(.system(size: 15))
-                        } else {
-                            Image(systemName: post.likedByMe ? "heart.fill" : "heart")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(post.likedByMe ? ChatMePalette.dangerRed : .secondary)
-                        }
-                        Text(post.likesCount > 0 ? "\(post.likesCount)" : "J'aime")
-                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(post.likedByMe ? ChatMePalette.primaryText(for: colorScheme) : .secondary)
-                    }
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.8)) {
-                        reactionPickerPostId = (reactionPickerPostId == post.id) ? nil : post.id
-                    }
-                } label: {
-                    Image(systemName: "face.smiling")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(reactionPickerPostId == post.id ? ChatMePalette.electricBlue : .secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Choisir une réaction")
-
-                Button {
-                    commentsSheetPostId = post.id
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bubble.right")
-                            .font(.system(size: 14.5, weight: .semibold))
-                        Text(post.commentsCount > 0 ? "\(post.commentsCount) commentaire\(post.commentsCount > 1 ? "s" : "")" : "Commenter")
-                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-            }
-        }
-        .padding(15)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(ChatMePalette.cardBackground(for: colorScheme))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(
-                            post.isOfficialNews ? ChatMePalette.electricBlue.opacity(0.28) : Color.clear,
-                            lineWidth: 1.2
-                        )
-                )
-        )
-    }
-}
-
-// MARK: - Feuille de Rédaction d'une Publication dans le Fil (Texte + Photo + Visibilité)
-
-private struct FeedPostComposerSheet: View {
-    @EnvironmentObject private var vm: ChatMeViewModel
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-
-    let autoOpenPhotoPicker: Bool
-
-    @State private var postBody: String = ""
-    @State private var visibility: String = "everyone"
-    @State private var publishAsOfficialNews: Bool = false
-    @State private var newsTitle: String = ""
-    @State private var newsCategory: String = "Actualité"
-    @State private var selectedPhotoItem: PhotosPickerItem? = nil
-    @State private var selectedImageData: Data? = nil
-    @State private var isPublishing: Bool = false
-    @State private var showingDirectPhotoPicker: Bool = false
-    @State private var didTriggerAutoPhotoPicker: Bool = false
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 12) {
-                        ChatMeAvatarView(
-                            name: vm.me.displayName,
-                            avatarUrl: vm.me.avatarUrl,
-                            colorHex: vm.me.avatarColor,
-                            size: 44
-                        )
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(publishAsOfficialNews ? "Équipe ChatMe (@chatme)" : vm.me.displayName)
-                                .font(.system(size: 15.5, weight: .bold, design: .rounded))
-
-                            Menu {
-                                Button {
-                                    visibility = "everyone"
-                                } label: {
-                                    Label("Tout ChatMe", systemImage: "globe")
-                                }
-                                Button {
-                                    visibility = "friends"
-                                } label: {
-                                    Label("Mes amis uniquement", systemImage: "person.2.fill")
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: visibility == "friends" ? "person.2.fill" : "globe")
-                                        .font(.system(size: 11, weight: .bold))
-                                    Text(visibility == "friends" ? "Amis uniquement" : "Tout ChatMe")
-                                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 10, weight: .bold))
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.14)))
-                                .foregroundStyle(ChatMePalette.electricBlue)
-                            }
-                        }
-
-                        Spacer()
-                    }
-
-                    if vm.isAdmin {
-                        Toggle(isOn: $publishAsOfficialNews) {
-                            Label("Publier comme Actualité officielle", systemImage: "megaphone.fill")
-                                .font(.system(size: 13.5, weight: .semibold))
-                        }
-                        .tint(ChatMePalette.electricBlue)
-
-                        if publishAsOfficialNews {
-                            TextField("Titre de l'actualité", text: $newsTitle)
-                                .font(.system(size: 16, weight: .bold))
-                                .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(ChatMePalette.subtleFill(for: colorScheme)))
-
-                            TextField("Catégorie (ex : Actualité, Nouveauté)", text: $newsCategory)
-                                .font(.system(size: 14))
-                                .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(ChatMePalette.subtleFill(for: colorScheme)))
-                        }
-                    }
-
-                    TextField(
-                        publishAsOfficialNews ? "Contenu de l'actualité…" : "Exprimez-vous, partagez un moment ou une nouvelle…",
-                        text: $postBody,
-                        axis: .vertical
-                    )
-                    .font(.system(size: 16))
-                    .lineLimit(4...12)
-                    .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(ChatMePalette.subtleFill(for: colorScheme))
-                    )
-
-                    if let data = selectedImageData {
-                        #if canImport(UIKit)
-                        if let uiImg = UIImage(data: data) {
-                            ZStack(alignment: .topTrailing) {
-                                Image(uiImage: uiImg)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 230)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-                                Button {
-                                    selectedImageData = nil
-                                    selectedPhotoItem = nil
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 26))
-                                        .foregroundStyle(.white)
-                                        .shadow(radius: 4)
-                                        .padding(10)
-                                }
-                            }
-                        }
-                        #endif
-                    }
-
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "photo.fill.on.rectangle.fill")
-                                .font(.system(size: 16, weight: .bold))
-                            Text(selectedImageData == nil ? "Ajouter une photo" : "Changer la photo")
-                                .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                            Spacer()
-                        }
-                        .padding(14)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(ChatMePalette.aquaMint.opacity(0.14))
-                        )
-                        .foregroundStyle(ChatMePalette.aquaMint)
-                    }
-                }
-                .padding(18)
-            }
-            .background(ChatMePalette.screenBackground(for: colorScheme))
-            .navigationTitle(publishAsOfficialNews ? "Nouvelle actualité" : "Nouvelle publication")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Annuler") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await submitPost() }
-                    } label: {
-                        if isPublishing {
-                            ProgressView()
-                        } else {
-                            Text("Publier")
-                                .fontWeight(.bold)
-                        }
-                    }
-                    .disabled(isPublishing || (postBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selectedImageData == nil))
-                }
-            }
-            .onChange(of: selectedPhotoItem) { _, item in
-                guard let item else { return }
-                Task {
-                    if let raw = try? await item.loadTransferable(type: Data.self), !raw.isEmpty {
-                        #if canImport(UIKit)
-                        selectedImageData = UIImage(data: raw)?.jpegData(compressionQuality: 0.86) ?? raw
-                        #else
-                        selectedImageData = raw
-                        #endif
-                    }
-                }
-            }
-            .photosPicker(isPresented: $showingDirectPhotoPicker, selection: $selectedPhotoItem, matching: .images)
-            .task {
-                guard autoOpenPhotoPicker, !didTriggerAutoPhotoPicker, selectedImageData == nil else { return }
-                didTriggerAutoPhotoPicker = true
-                try? await Task.sleep(nanoseconds: 150_000_000)
-                if !Task.isCancelled {
-                    showingDirectPhotoPicker = true
-                }
-            }
-        }
-    }
-
-    private func submitPost() async {
-        isPublishing = true
-        defer { isPublishing = false }
-
-        if publishAsOfficialNews && vm.isAdmin {
-            var coverUrl = ""
-            if let data = selectedImageData,
-               let up = try? await ChatMeAPIClient.shared.uploadMediaMultipart(
-                   fileData: data,
-                   fileName: "news_\(Int(Date().timeIntervalSince1970)).jpg",
-                   mimeType: "image/jpeg"
-               ) {
-                coverUrl = up.mediaUrl ?? ""
-            }
-            let ok = await vm.publishAdminNews(
-                title: newsTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Actualité ChatMe" : newsTitle,
-                summary: "",
-                body: postBody,
-                category: newsCategory,
-                coverUrl: coverUrl
-            )
-            if ok {
-                await vm.reloadFeed(filter: vm.activeFeedFilter)
-                dismiss()
-            }
-            return
-        }
-
-        let ok = await vm.publishFeedPost(
-            body: postBody,
-            imageData: selectedImageData,
-            visibility: visibility
-        )
-        if ok {
-            dismiss()
-        }
-    }
-}
-
-// MARK: - Feuille des Commentaires d'une Publication du Fil
-
-private struct FeedCommentsSheet: View {
-    @EnvironmentObject private var vm: ChatMeViewModel
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-
-    let postId: Int
-    @State private var draftComment: String = ""
-    @State private var isSending: Bool = false
-
-    private var post: ChatMeFeedPost? {
-        vm.feedPosts.first(where: { $0.id == postId })
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if let comments = post?.comments, !comments.isEmpty {
-                    List {
-                        ForEach(comments) { comment in
-                            let author = comment.author ?? ChatMeUser(displayName: "Membre")
-                            HStack(alignment: .top, spacing: 10) {
-                                ChatMeAvatarView(
-                                    name: author.displayName,
-                                    avatarUrl: author.avatarUrl,
-                                    colorHex: author.avatarColor,
-                                    size: 34
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([
+                        ("hot", "🔥 Tendances"),
+                        ("new", "🆕 Récents"),
+                        ("top", "⬆️ Top"),
+                        ("controversial", "⚡ Controversés")
+                    ], id: \.0) { sId, sLabel in
+                        let selected = vm.activeRedditSort == sId
+                        Button {
+                            vm.activeRedditSort = sId
+                            Task { _ = await vm.reloadDiscoverFeed(sort: sId) }
+                        } label: {
+                            Text(sLabel)
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(selected ? ChatMePalette.electricBlue : .secondary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(
+                                    selected ? ChatMePalette.electricBlue.opacity(0.15) : ChatMePalette.subtleFill(for: colorScheme),
+                                    in: Capsule()
                                 )
-
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 6) {
-                                        Text(author.displayName)
-                                            .font(.system(size: 13.5, weight: .bold))
-                                        Text(ChatMeDateFormatter.shortRelativeTime(from: comment.createdAtUtc))
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Text(comment.body)
-                                        .font(.system(size: 14.5))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                            .listRowBackground(ChatMePalette.cardBackground(for: colorScheme))
                         }
+                        .buttonStyle(.plain)
                     }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
-                } else {
-                    Spacer()
-                    VStack(spacing: 10) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 36))
-                            .foregroundStyle(.secondary)
-                        Text("Aucun commentaire pour le moment")
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-
-                Divider()
-
-                HStack(spacing: 10) {
-                    TextField("Ajouter un commentaire…", text: $draftComment, axis: .vertical)
-                        .lineLimit(1...4)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(ChatMePalette.subtleFill(for: colorScheme))
-                        )
 
                     Button {
-                        let text = draftComment
-                        draftComment = ""
-                        isSending = true
-                        Task {
-                            _ = await vm.addFeedComment(postId: postId, body: text)
-                            isSending = false
-                        }
+                        activeModal = .friendshipPlanet
                     } label: {
-                        Image(systemName: "paperplane.fill")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .background(Circle().fill(ChatMePalette.electricBlue))
+                        Text("🪐 Planète & Flammes")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(ChatMePalette.starAmber)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(ChatMePalette.starAmber.opacity(0.14), in: Capsule())
                     }
-                    .disabled(isSending || draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(ChatMePalette.cardBackground(for: colorScheme))
-            }
-            .background(ChatMePalette.screenBackground(for: colorScheme))
-            .navigationTitle("Commentaires")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fermer") { dismiss() }
-                }
             }
         }
-        .presentationDetents([.medium, .large])
+    }
+
+    // MARK: - 4. Carte de Publication Rapide & Flux Social / Reddit
+
+    private var quickComposerBanner: some View {
+        Button {
+            activeModal = .composePost(quote: nil, crosspost: false)
+        } label: {
+            HStack(spacing: 11) {
+                ChatMeAvatarView(name: vm.me.displayName, avatarUrl: vm.me.avatarUrl, colorHex: vm.me.avatarColor, size: 38)
+                Text("Publier un post, un fil Markdown, un AMA ou dans c/…")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: "photo.on.rectangle.angled")
+                    .foregroundStyle(ChatMePalette.electricBlue)
+            }
+            .padding(12)
+            .background(ChatMePalette.cardBackground(for: colorScheme), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 14)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var postsStreamList: some View {
+        if vm.feedPosts.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "sparkles.rectangle.stack.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(ChatMePalette.brandGradient)
+                Text("Aucune publication pour ce filtre")
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                Text("Lancez la conversation dans votre Fil ou rejoignez une communauté c/general, c/lislife ou c/lecture !")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            .padding(28)
+        } else {
+            ForEach(vm.feedPosts) { post in
+                ChatMeSocialRedditPostCard(
+                    post: post,
+                    onOpenThread: { activeModal = .postThread($0) },
+                    onOpenCommunity: { cid in
+                        if let c = vm.communities.first(where: { $0.id == cid }) {
+                            activeModal = .community(c)
+                        }
+                    },
+                    onOpenAuthor: { activeModal = .profile($0) },
+                    onQuoteOrCrosspost: { p, cp in
+                        activeModal = .composePost(quote: p, crosspost: cp)
+                    },
+                    onHashtagTap: { tag in
+                        vm.activeHashtagFilter = tag
+                        Task { _ = await vm.reloadDiscoverFeed(hashtag: tag) }
+                    }
+                )
+                .padding(.horizontal, 14)
+            }
+        }
     }
 }
 
-private struct FeedPhotoZoomOverlay: View {
-    let url: URL
-    let onClose: () -> Void
+private struct FeedSheetRouterHost: View {
+    @EnvironmentObject var vm: ChatMeViewModel
+    let route: FeedSheetModalRoute
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-
-            AsyncImage(url: url) { phase in
-                if case .success(let image) = phase {
-                    image
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ProgressView().tint(.white)
-                }
+        switch route {
+        case .composePost(let quote, let crosspost):
+            ChatMeAdvancedPostComposerSheet(
+                quotedPost: crosspost ? nil : quote,
+                crosspostSource: crosspost ? quote : nil
+            )
+            .environmentObject(vm)
+        case .postThread(let post):
+            ChatMeRedditPostThreadSheet(initialPost: post)
+                .environmentObject(vm)
+        case .profile(let user):
+            NavigationStack {
+                UserProfileDetailView(initialUser: user)
+                    .environmentObject(vm)
             }
+        case .community(let comm):
+            ChatMeCommunityDetailSheet(initialCommunity: comm)
+                .environmentObject(vm)
+        case .note24h:
+            ChatMeNote24hComposerSheet()
+                .environmentObject(vm)
+        case .storyQuestionsInbox:
+            ChatMeStoryQuestionsInboxSheet()
+                .environmentObject(vm)
+        case .friendshipPlanet:
+            ChatMeFriendshipPlanetSheet()
+                .environmentObject(vm)
+        }
+    }
+}
 
-            Button(action: onClose) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(20)
-            }
+private struct FeedFullScreenRouterHost: View {
+    @EnvironmentObject var vm: ChatMeViewModel
+    let route: FeedFullScreenRoute
+
+    var body: some View {
+        switch route {
+        case .storyComposer:
+            StoryComposerSheet()
+                .environmentObject(vm)
+        case .storyPlayer(let group):
+            StoryPlayerFullScreenView(storyGroup: group)
+                .environmentObject(vm)
+        case .clipsFullscreen:
+            ChatMeClipsFeedView(embeddedInFeed: false)
+                .environmentObject(vm)
         }
     }
 }

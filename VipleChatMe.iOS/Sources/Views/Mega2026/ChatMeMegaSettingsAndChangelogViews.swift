@@ -468,10 +468,73 @@ public struct ChatMeChangelogsView: View {
         )
     ]
 
+    private let v2026_12_4_items: [ChangelogSectionItem] = [
+        ChangelogSectionItem(
+            icon: "play.rectangle.on.rectangle.fill",
+            tint: ChatMePalette.aquaMint,
+            title: "« ChatMe Clips » (Flux vidéo vertical + Duo / Remix)",
+            description: "Lecteur vidéo plein écran à balayage vertical façon Reels/TikTok avec bande-son musicale, vitesse ajustable (0.5x à 2x), filtres cinéma et mode Duo / Remix en écran scindé."
+        ),
+        ChangelogSectionItem(
+            icon: "timer",
+            tint: Color(chatMeHex: "#FF5722"),
+            title: "Défi quotidien « Instant Live » (Double Caméra)",
+            description: "Notification quotidienne surprise pour capturer l'instant présent (vue arrière + selfie PiP). Les Instants de vos amis restent floutés tant que vous n'avez pas publié le vôtre."
+        ),
+        ChangelogSectionItem(
+            icon: "globe.americas.fill",
+            tint: ChatMePalette.electricBlue,
+            title: "Communautés thématiques façon Reddit (`c/general`, `c/lislife`, `c/lecture`, `c/tech`, `c/entraide` + création libre)",
+            description: "Créez et rejoignez des communautés `c/…` avec bannière, charte, Wiki collaboratif en Markdown, classement des meilleurs contributeurs et Fils personnalisés (Custom Feeds)."
+        ),
+        ChangelogSectionItem(
+            icon: "arrow.up.arrow.down.circle.fill",
+            tint: Color(chatMeHex: "#FF5722"),
+            title: "Votes Upvote / Downvote, Karma & Tris Hot / Top / Récents / Controversés",
+            description: "Votez positivement ou négativement sur les publications et commentaires, cumulez du Karma Posts & Karma Commentaires et triez par Tendances, Top (24h/Semaine/Mois/Toujours), Récents ou Controversés."
+        ),
+        ChangelogSectionItem(
+            icon: "list.bullet.indent",
+            tint: ChatMePalette.violetPulse,
+            title: "Commentaires en arborescence pliable, Badge OP & Statut « Résolu ✅ »",
+            description: "Sous-réponses multi-niveaux avec barres verticales colorées repliables en un toucher, badge OP pour l'auteur et épinglage de la Meilleure réponse."
+        ),
+        ChangelogSectionItem(
+            icon: "doc.richtext.fill",
+            tint: ChatMePalette.aquaMint,
+            title: "Markdown enrichi, Balises Spoiler (`>!…!<`), Sessions AMA, Megathreads & Awards",
+            description: "Titres, citations, blocs de code, floutage Spoiler au clic, sessions « Posez-moi toutes vos questions » (AMA), Mégafils en direct et 5 Récompenses (Awards) offrant du Karma bonus."
+        ),
+        ChangelogSectionItem(
+            icon: "shield.lefthalf.filled",
+            tint: ChatMePalette.onlineGreen,
+            title: "Flairs Posts/Membres, Auto-Modération (ModQueue), Crosspost & Pseudo temporaire",
+            description: "Étiquettes colorées filtrables, AutoMod par mots-clés avec file d'attente ModQueue, verrouillage/épinglage, Crosspost inter-communautés et publications anonymes encadrées."
+        ),
+        ChangelogSectionItem(
+            icon: "square.grid.2x2.fill",
+            tint: ChatMePalette.electricBlue,
+            title: "Profil « Vitrine Bento », Abonnements Suivre/Abonnés, Niveaux XP & Cadres animés",
+            description: "Bannière personnalisée, cartes Bento modulaires (livre Livria, musique, site web, Karma), abonnements asymétriques « Suivre », Fil double « Pour toi / Suivis », hashtags # et cadres d'avatar."
+        ),
+        ChangelogSectionItem(
+            icon: "flame.fill",
+            tint: ChatMePalette.starAmber,
+            title: "Flammes Streaks 🔥, Planète d'amitié 🪐, Notes 24h musicales & Cercles Amis proches 🟢",
+            description: "Séries de jours consécutifs avec boucliers de sauvegarde, système solaire interactif de vos meilleurs amis, bulles musicales 24h et anneau vert « Amis proches »."
+        ),
+        ChangelogSectionItem(
+            icon: "dot.radiowaves.left.and.right",
+            tint: Color(chatMeHex: "#EC4899"),
+            title: "Lives Spaces Audio/Vidéo, Photodump, Boîte à questions Story, Avatar 3D, Radar Carte, Wrapped & Analytics",
+            description: "Salons Live publics avec montée sur scène et cadeaux, albums collaboratifs Photodump, Q&A anonymes en Story, réactions selfie caméra, Studio Avatar 3D, Moments publics sur la Carte, épingles Livria, ChatMe Wrapped et Statistiques Créateur."
+        )
+    ]
+
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // En-tête majeur 2026.12.3
+                // En-tête majeur 2026.12.4 (Social Network + Reddit)
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         Text("NOUVELLE VERSION")
@@ -480,6 +543,60 @@ public struct ChatMeChangelogsView: View {
                             .padding(.vertical, 4)
                             .background(Capsule().fill(ChatMePalette.brandGradient))
                             .foregroundStyle(.white)
+                        Spacer()
+                        Text("Décembre 2026 · Build 18")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text("ChatMe 2026.12.4")
+                        .font(.system(size: 26, weight: .black, design: .rounded))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+
+                    Text("35 nouveautés majeures transformant Viple ChatMe en véritable réseau social nouvelle génération et plateforme communautaire inspirée de Reddit : ChatMe Clips, Instant Live, Communautés c/…, Votes & Karma, Arborescence pliable, Lives Spaces, Vitrine Bento, Flammes Streaks, Avatar 3D et ChatMe Wrapped.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                        .lineSpacing(3)
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(Array(v2026_12_4_items.enumerated()), id: \.offset) { _, item in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(item.tint)
+                                    .frame(width: 34, height: 34)
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(item.tint.opacity(0.14)))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                    Text(item.description)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(18)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(ChatMePalette.cardBackground(for: colorScheme))
+                )
+
+                // Version précédente 2026.12.3
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("VERSION PRÉCÉDENTE")
+                            .font(.system(size: 10.5, weight: .black, design: .rounded))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                            .foregroundStyle(.secondary)
                         Spacer()
                         Text("3 décembre 2026")
                             .font(.system(size: 12, weight: .semibold))

@@ -148,6 +148,23 @@ public final class ChatMeViewModel: ObservableObject {
     @Published public var feedPosts: [ChatMeFeedPost] = []
     @Published public var activeFeedFilter: String = "all"
 
+    // Wave 6 (`ChatMe 2026.12.4`) : 20 Nouveautés Social Network + 15 Nouveautés Reddit
+    @Published public var communities: [ChatMeCommunity] = []
+    @Published public var clips: [ChatMeClipItem] = []
+    @Published public var instantLiveState: ChatMeInstantLiveState = ChatMeInstantLiveState()
+    @Published public var liveRooms: [ChatMeLiveRoom] = []
+    @Published public var customFeeds: [ChatMeCustomFeed] = []
+    @Published public var trendingHashtags: [ChatMeTrendingHashtag] = []
+    @Published public var streaksPlanet: ChatMeStreaksPlanetResponse = ChatMeStreaksPlanetResponse()
+    @Published public var collabAlbums: [ChatMeCollabAlbum] = []
+    @Published public var mapMoments: [ChatMeMapMoment] = []
+    @Published public var closeFriends: [ChatMeUser] = []
+    @Published public var storyQuestionsInbox: [ChatMeStoryQuestionItem] = []
+    @Published public var activeDiscoverMode: String = "for_you" // "for_you" | "following"
+    @Published public var activeRedditSort: String = "hot" // "hot" | "top" | "new" | "controversial"
+    @Published public var activeTopWindow: String = "all" // "24h" | "week" | "month" | "all"
+    @Published public var activeHashtagFilter: String? = nil
+
     // Appel Audio / Vidéo en cours (propulsé en coulisse par Viple Visio)
     @Published public var activeCall: ChatMeCallRecord? = nil
     @Published public var activeCallElapsedSeconds: Int = 0
@@ -495,6 +512,17 @@ public final class ChatMeViewModel: ObservableObject {
         supportTickets = []
         newsArticles = []
         feedPosts = []
+        communities = []
+        clips = []
+        instantLiveState = ChatMeInstantLiveState()
+        liveRooms = []
+        customFeeds = []
+        trendingHashtags = []
+        streaksPlanet = ChatMeStreaksPlanetResponse()
+        collabAlbums = []
+        mapMoments = []
+        closeFriends = []
+        storyQuestionsInbox = []
         activeCall = nil
     }
 
@@ -589,6 +617,17 @@ public final class ChatMeViewModel: ObservableObject {
         if !boot.themes.isEmpty {
             self.themes = boot.themes
         }
+        if let comms = boot.communities { self.communities = comms }
+        if let cl = boot.clips { self.clips = cl }
+        if let il = boot.instantLive { self.instantLiveState = il }
+        if let lr = boot.liveRooms { self.liveRooms = lr }
+        if let cf = boot.customFeeds { self.customFeeds = cf }
+        if let th = boot.trendingHashtags { self.trendingHashtags = th }
+        if let sp = boot.streaksPlanet { self.streaksPlanet = sp }
+        if let ca = boot.collabAlbums { self.collabAlbums = ca }
+        if let mm = boot.mapMoments { self.mapMoments = mm }
+        if let clf = boot.closeFriends { self.closeFriends = clf }
+        if let sqi = boot.storyQuestionsInbox { self.storyQuestionsInbox = sqi }
         if !serverAdminMode, let token = api.bearerToken, !token.isEmpty {
             persistCurrentAccountForSwitcher(user: meUser, bearerToken: token, vipleToken: api.vipleNativeToken ?? "")
         }
@@ -803,11 +842,23 @@ public final class ChatMeViewModel: ObservableObject {
         case "contacts.updated":
             Task { await reloadContacts() }
 
-        case "story.new":
+        case "story.new", "story.created":
             Task { await reloadStories() }
 
+        case "story.question_received":
+            Task { await reloadStoryQuestionsInbox() }
+
+        case "clips.created":
+            Task { await reloadClips() }
+
+        case "instant_live.posted":
+            Task { await reloadInstantLive() }
+
+        case "live_room.started", "live_room.updated", "live_room.ended":
+            Task { await reloadLiveRooms() }
+
         case "feed.updated":
-            Task { await reloadFeed(filter: activeFeedFilter) }
+            Task { await reloadDiscoverFeed() }
 
         case "call.incoming":
             guard let incoming = try? decoder.decode(ChatMeCallRecord.self, from: frame.rawDataJSON) else { return }
@@ -2068,11 +2119,20 @@ public final class ChatMeViewModel: ObservableObject {
         }
     }
 
-    public func publishTextStory(caption: String, gradientId: String) async {
+    public func publishTextStory(
+        caption: String,
+        gradientId: String,
+        audience: String = "everyone",
+        hasQuestionBox: Bool = false,
+        questionPrompt: String = ""
+    ) async {
         if let res: ChatMeStoriesResponse = try? await api.postJSON("/stories", body: [
             "kind": "text",
             "caption": caption,
-            "backgroundGradient": gradientId
+            "backgroundGradient": gradientId,
+            "audience": audience,
+            "hasQuestionBox": hasQuestionBox,
+            "questionPrompt": questionPrompt
         ]) {
             stories = res.stories
             ChatMeHaptics.success()
@@ -2083,7 +2143,13 @@ public final class ChatMeViewModel: ObservableObject {
         imageData: Data,
         caption: String,
         music: ChatMeStoryMusicTrack? = nil,
-        locationLabel: String = ""
+        locationLabel: String = "",
+        audience: String = "everyone",
+        hasQuestionBox: Bool = false,
+        questionPrompt: String = "",
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        filterPreset: String = "none"
     ) async {
         do {
             let upload = try await api.uploadMediaMultipart(
@@ -2096,8 +2162,14 @@ public final class ChatMeViewModel: ObservableObject {
                     "kind": "image",
                     "caption": caption,
                     "mediaUrl": mediaUrl,
-                    "locationLabel": locationLabel
+                    "locationLabel": locationLabel,
+                    "audience": audience,
+                    "hasQuestionBox": hasQuestionBox,
+                    "questionPrompt": questionPrompt,
+                    "filterPreset": filterPreset
                 ]
+                if let latitude { body["latitude"] = latitude }
+                if let longitude { body["longitude"] = longitude }
                 if let music {
                     body["musicTitle"] = music.title
                     body["musicArtist"] = music.artist
@@ -2106,6 +2178,9 @@ public final class ChatMeViewModel: ObservableObject {
                 }
                 if let res: ChatMeStoriesResponse = try? await api.postJSON("/stories", body: body) {
                     stories = res.stories
+                    if audience == "public_map" {
+                        await reloadMapMoments()
+                    }
                     ChatMeHaptics.success()
                     showToast(isAdminModeActive ? "Story publiée sur @chatme" : "Story publiée (visible 24h)")
                 }
