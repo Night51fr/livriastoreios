@@ -680,7 +680,7 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
 
     func ensureRunning(speakerphoneOn: Bool) {
         lock.lock()
-        lastSpeakerphoneOn = speakerOn
+        lastSpeakerphoneOn = speakerphoneOn
         let healthy = isRunning && (engine?.isRunning == true)
         let shouldRun = wantsRunning
         lock.unlock()
@@ -690,7 +690,7 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
             startPreparedPipeline(allowDirectSessionActivation: allowDirect)
         } else {
             queue.async { [weak self] in
-                self?.applySpeakerRouteOnQueue(speakerOn: speakerOn)
+                self?.applySpeakerRouteOnQueue(speakerOn: speakerphoneOn)
             }
         }
     }
