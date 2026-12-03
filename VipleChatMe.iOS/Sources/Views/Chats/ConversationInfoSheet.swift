@@ -18,6 +18,8 @@ public struct ConversationInfoSheet: View {
     @State private var showingThemeStudio: Bool = false
     @State private var showingOtpRecoverySheet: Bool = false
     @State private var showingFollowParcelSheet: Bool = false
+    @State private var showingNicknamesSheet: Bool = false
+    @State private var showingGroupModerationSheet: Bool = false
 
     public init(conversation: ChatMeConversation) {
         self.conversation = conversation
@@ -305,8 +307,31 @@ public struct ConversationInfoSheet: View {
                                 )
                             }
                         }
+
+                        Button {
+                            showingNicknamesSheet = true
+                        } label: {
+                            Label("Surnoms dans la discussion", systemImage: "tag.fill")
+                        }
+
+                        Button {
+                            Task { await vm.toggleConversationVaultLock(currentConv) }
+                        } label: {
+                            Label(
+                                currentConv.isLocked ? "Retirer du coffre verrouillé Face ID" : "Verrouiller cette discussion par Face ID",
+                                systemImage: "faceid"
+                            )
+                        }
+
+                        if currentConv.isGroup {
+                            Button {
+                                showingGroupModerationSheet = true
+                            } label: {
+                                Label("Rôles, mode lent & lien d'invitation", systemImage: "shield.lefthalf.filled.badge.checkmark")
+                            }
+                        }
                     } header: {
-                        Text("Mode éphémère")
+                        Text("Mode éphémère & Outils")
                     } footer: {
                         Text("En mode éphémère, les nouveaux messages s'effacent automatiquement après lecture par le destinataire ou au bout de 24 heures.")
                     }
@@ -399,6 +424,14 @@ public struct ConversationInfoSheet: View {
             }
             .sheet(isPresented: $showingFollowParcelSheet) {
                 FollowDeliveryParcelSheet()
+                    .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingNicknamesSheet) {
+                ConversationNicknamesSheet(conversationId: currentConv.id)
+                    .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingGroupModerationSheet) {
+                GroupModerationAndInviteSheet(conversationId: currentConv.id)
                     .environmentObject(vm)
             }
         }

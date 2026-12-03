@@ -87,6 +87,41 @@ public final class ChatMeViewModel: ObservableObject {
     @Published public var highlightedReminderMessageId: Int? = nil
     private var pendingWidgetDeepLinkURL: URL? = nil
 
+    // Nouveautés 2026.12.3 : Intro Cenelis Apps, Dossiers, Stickers détourés, Coffre Face ID, Multi-comptes, PiP & Effets
+    public static let startupIntroEnabledKey = "viple.chatme.showCenelisStartupIntro.v1"
+    public static let savedAccountsStorageKey = "viple.chatme.savedMultiAccounts.v1"
+    public static let storageRetentionPolicyKey = "viple.chatme.localStorageRetentionDays.v1"
+
+    public static var isCenelisStartupIntroEnabled: Bool {
+        if UserDefaults.standard.object(forKey: startupIntroEnabledKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: startupIntroEnabledKey)
+    }
+
+    @Published public var showCenelisStartupIntro: Bool = ChatMeViewModel.isCenelisStartupIntroEnabled {
+        didSet {
+            UserDefaults.standard.set(showCenelisStartupIntro, forKey: Self.startupIntroEnabledKey)
+        }
+    }
+
+    @Published public var chatFolders: [ChatMeFolder] = []
+    @Published public var activeCustomFolderId: Int? = nil
+    @Published public var customStickers: [ChatMeCustomSticker] = []
+    @Published public var savedAccounts: [ChatMeSavedAccountSession] = []
+    @Published public var isVaultUnlocked: Bool = false
+    @Published public var isActiveCallMinimizedPiP: Bool = false
+    @Published public var activeScreenEffect: String? = nil
+    @Published public var activeTopicIdByConversation: [Int: Int] = [:]
+    @Published public var localRetentionDays: Int = {
+        let v = UserDefaults.standard.integer(forKey: "viple.chatme.localStorageRetentionDays.v1")
+        return v == 0 ? 30 : v
+    }() {
+        didSet {
+            UserDefaults.standard.set(localRetentionDays, forKey: Self.storageRetentionPolicyKey)
+        }
+    }
+
     public static let sharedAppGroupId = "group.com.viplenetwork.shared"
     public static let widgetFavoritesStorageKey = "viple.chatme.widget.favorites.v1"
 
@@ -119,11 +154,12 @@ public final class ChatMeViewModel: ObservableObject {
     @Published public var callKitMutedState: Bool = false
     private var callTimerTask: Task<Void, Never>? = nil
 
-    private let api = ChatMeAPIClient.shared
-    private let decoder = JSONDecoder()
+    internal let api = ChatMeAPIClient.shared
+    internal let decoder = JSONDecoder()
 
     public init() {
         loadPersistedDrafts()
+        loadSavedMultiAccounts()
         api.onRealtimeFrame = { [weak self] frame in
             self?.handleRealtimeFrame(frame)
         }
@@ -534,9 +570,27 @@ public final class ChatMeViewModel: ObservableObject {
         }
         if let delivSubs = boot.deliverySubscriptions {
             self.deliverySubscriptions = delivSubs
+            if let firstActive = delivSubs.first(where: { !$0.lastStatus.isEmpty }) {
+                let delivConvId = boot.conversations.first(where: { $0.isDeliveryService })?.id ?? 0
+                ChatMeLiveActivityManager.shared.startOrUpdateDeliveryActivity(
+                    parcelLabel: firstActive.label.isEmpty ? firstActive.trackingNumber : firstActive.label,
+                    statusText: firstActive.lastStatus,
+                    locationText: firstActive.lastLocation,
+                    conversationId: delivConvId
+                )
+            }
+        }
+        if let folders = boot.chatFolders {
+            self.chatFolders = folders
+        }
+        if let cStickers = boot.customStickers {
+            self.customStickers = cStickers
         }
         if !boot.themes.isEmpty {
             self.themes = boot.themes
+        }
+        if !serverAdminMode, let token = api.bearerToken, !token.isEmpty {
+            persistCurrentAccountForSwitcher(user: meUser, bearerToken: token, vipleToken: api.vipleNativeToken ?? "")
         }
         syncFavoriteContactsWidget()
     }
@@ -550,7 +604,13 @@ public final class ChatMeViewModel: ObservableObject {
                 let message: ChatMeMessage
             }
             guard let decoded = try? decoder.decode(NewMsgPayload.self, from: frame.rawDataJSON) else { return }
-            appendOrReplaceMessage(decoded.message, in: decoded.conversationId)
+            if decoded.message.threadRootId == nil {
+                appendOrReplaceMessage(decoded.message, in: decoded.conversationId)
+            }
+            if activeOpenConversationId == decoded.conversationId,
+               ["confetti", "fireworks", "hearts"].contains(decoded.message.sendEffect) {
+                triggerFullScreenEffect(decoded.message.sendEffect)
+            }
             ChatMeNotificationManager.shared.noteLatestMessageId(decoded.message.id)
             let isSilentDelivery = (decoded.silent == true) || decoded.message.isSilent
 
@@ -662,6 +722,13 @@ public final class ChatMeViewModel: ObservableObject {
                let dec = decoded.otpRoutingDecision {
                 self.otpRoutingDecision = dec
                 if dec != "unset" { self.showingFirstLaunchOtpPrompt = false }
+            }
+
+        case "watch.sync":
+            if let decoded = try? decoder.decode(ChatMeWatchSyncResponse.self, from: frame.rawDataJSON),
+               let cid = decoded.conversationId,
+               let idx = conversations.firstIndex(where: { $0.id == cid }) {
+                conversations[idx].watchSession = decoded.active ? decoded.session : nil
             }
 
         case "scheduled.updated":
@@ -795,7 +862,7 @@ public final class ChatMeViewModel: ObservableObject {
         }
     }
 
-    private func appendOrReplaceMessage(_ rawMsg: ChatMeMessage, in conversationId: Int) {
+    internal func appendOrReplaceMessage(_ rawMsg: ChatMeMessage, in conversationId: Int) {
         var msg = rawMsg
         ChatMePrivateRteCrypto.shared.hydrateMessage(&msg)
         var list = messagesByConversation[conversationId] ?? []
@@ -810,14 +877,14 @@ public final class ChatMeViewModel: ObservableObject {
         messagesByConversation[conversationId] = list
     }
 
-    private func refreshConversationHeader(_ conversationId: Int) async {
+    internal func refreshConversationHeader(_ conversationId: Int) async {
         if let env: ChatMeConversationEnvelope = try? await api.getJSON("/conversations/\(conversationId)"),
            let updated = env.conversation {
             upsertConversation(updated)
         }
     }
 
-    private func upsertConversation(_ updated: ChatMeConversation) {
+    internal func upsertConversation(_ updated: ChatMeConversation) {
         if let idx = conversations.firstIndex(where: { $0.id == updated.id }) {
             conversations[idx] = updated
         } else {
@@ -847,9 +914,11 @@ public final class ChatMeViewModel: ObservableObject {
 
     public func loadMessages(for conversationId: Int) async {
         do {
-            let res: ChatMeMessagesResponse = try await api.getJSON("/conversations/\(conversationId)/messages", queryItems: [
-                URLQueryItem(name: "limit", value: "100")
-            ])
+            var qItems = [URLQueryItem(name: "limit", value: "100")]
+            if let topicId = activeTopicIdByConversation[conversationId], topicId > 0 {
+                qItems.append(URLQueryItem(name: "topicId", value: "\(topicId)"))
+            }
+            let res: ChatMeMessagesResponse = try await api.getJSON("/conversations/\(conversationId)/messages", queryItems: qItems)
             if res.ok {
                 await ChatMePrivateRteCrypto.shared.ensureDeviceKeyRegistered(userId: me.id)
                 var hydrated = res.messages
@@ -913,9 +982,24 @@ public final class ChatMeViewModel: ObservableObject {
         await api.postFireAndForget("/conversations/\(conversationId)/read")
     }
 
-    public func sendText(_ text: String, in conversationId: Int, replyToId: Int? = nil, usePrivateRte: Bool = false, isSilent: Bool = false) async {
+    public func sendText(
+        _ text: String,
+        in conversationId: Int,
+        replyToId: Int? = nil,
+        usePrivateRte: Bool = false,
+        isSilent: Bool = false,
+        sendEffect: String = "",
+        topicId: Int? = nil,
+        threadRootId: Int? = nil
+    ) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+
+        if trimmed.hasPrefix("/"), threadRootId == nil {
+            await executeSlashCommand(trimmed, in: conversationId)
+            return
+        }
+
         let clientMsgId = UUID().uuidString.lowercased()
         let convUsesPrte = conversations.first(where: { $0.id == conversationId })?.privateRteEnabled ?? false
         let shouldSealPrivateRte = canUsePrivateRte && (usePrivateRte || convUsesPrte)
@@ -926,6 +1010,13 @@ public final class ChatMeViewModel: ObservableObject {
                 "clientMsgId": clientMsgId,
                 "isSilent": isSilent
             ]
+            if !sendEffect.isEmpty { payload["sendEffect"] = sendEffect }
+            if let resolvedTopic = topicId ?? activeTopicIdByConversation[conversationId], resolvedTopic > 0 {
+                payload["topicId"] = resolvedTopic
+            }
+            if let threadRootId, threadRootId > 0 {
+                payload["threadRootId"] = threadRootId
+            }
             if let replyToId { payload["replyToId"] = replyToId }
 
             if shouldSealPrivateRte {
@@ -942,8 +1033,15 @@ public final class ChatMeViewModel: ObservableObject {
 
             let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: payload)
             if let msg = res.message {
-                appendOrReplaceMessage(msg, in: conversationId)
+                if threadRootId == nil {
+                    appendOrReplaceMessage(msg, in: conversationId)
+                }
+                if ["confetti", "fireworks", "hearts"].contains(sendEffect) {
+                    triggerFullScreenEffect(sendEffect)
+                }
                 await refreshConversationHeader(conversationId)
+            } else if let err = res.error {
+                showToast(err)
             }
         } catch {
             showToast(error.localizedDescription)
@@ -1424,7 +1522,10 @@ public final class ChatMeViewModel: ObservableObject {
         caption: String,
         in conversationId: Int,
         replyToId: Int? = nil,
-        isSilent: Bool = false
+        isSilent: Bool = false,
+        isViewOnce: Bool = false,
+        isHdMedia: Bool = false,
+        sendEffect: String = ""
     ) async {
         let inferredKind: String = {
             if let explicitKind, !explicitKind.isEmpty { return explicitKind }
@@ -1442,8 +1543,14 @@ public final class ChatMeViewModel: ObservableObject {
             "kind": inferredKind,
             "caption": caption,
             "clientMsgId": UUID().uuidString.lowercased(),
-            "isSilent": isSilent ? "true" : "false"
+            "isSilent": isSilent ? "true" : "false",
+            "isViewOnce": isViewOnce ? "true" : "false",
+            "isHdMedia": isHdMedia ? "true" : "false"
         ]
+        if !sendEffect.isEmpty { fields["sendEffect"] = sendEffect }
+        if let activeTopic = activeTopicIdByConversation[conversationId], activeTopic > 0 {
+            fields["topicId"] = "\(activeTopic)"
+        }
         if let replyToId { fields["replyToId"] = "\(replyToId)" }
 
         do {
@@ -1692,7 +1799,8 @@ public final class ChatMeViewModel: ObservableObject {
         wallpaperUrl: String? = nil,
         wallpaperDimming: Double? = nil,
         wallpaperBlur: Double? = nil,
-        fontScale: String? = nil
+        fontScale: String? = nil,
+        isLocked: Bool? = nil
     ) async {
         var body: [String: Any] = [:]
         if let isPinned { body["isPinned"] = isPinned }
@@ -1703,6 +1811,7 @@ public final class ChatMeViewModel: ObservableObject {
         if let wallpaperDimming { body["wallpaperDimming"] = wallpaperDimming }
         if let wallpaperBlur { body["wallpaperBlur"] = wallpaperBlur }
         if let fontScale { body["fontScale"] = fontScale }
+        if let isLocked { body["isLocked"] = isLocked }
 
         if let env: ChatMeConversationEnvelope = try? await api.postJSON("/conversations/\(conv.id)/preferences", body: body),
            let updated = env.conversation {
@@ -2070,10 +2179,16 @@ public final class ChatMeViewModel: ObservableObject {
                 call.isOutgoing = true
                 call.peer = peer
                 self.activeCall = call
+                self.isActiveCallMinimizedPiP = false
                 self.activeCallElapsedSeconds = 0
                 self.callKitMutedState = false
                 ChatMeHaptics.medium()
                 ChatMeCallKitManager.shared.reportOutgoingCall(call)
+                ChatMeLiveActivityManager.shared.startOrUpdateCallActivity(
+                    peerName: peer.displayName,
+                    isVideo: isVideo,
+                    conversationId: call.conversationId
+                )
             }
         } catch {
             showToast(error.localizedDescription)
@@ -2100,9 +2215,17 @@ public final class ChatMeViewModel: ObservableObject {
             ChatMeCallKitManager.shared.endCall(callId: call.id, remoteEnded: false)
         }
         let action = decline ? "decline" : "end"
+        let wasGroupRoom = call.id.hasPrefix("cmgrp-")
+        let groupConvId = call.conversationId
         self.activeCall = nil
-        await api.postFireAndForget("/calls/\(call.id)/state", body: ["action": action])
-        await reloadCalls()
+        self.isActiveCallMinimizedPiP = false
+        ChatMeLiveActivityManager.shared.endCallActivities()
+        if wasGroupRoom {
+            await endGroupCallRoom(conversationId: groupConvId)
+        } else {
+            await api.postFireAndForget("/calls/\(call.id)/state", body: ["action": action])
+            await reloadCalls()
+        }
     }
 
     public func declineCallById(_ callId: String) async {
@@ -2537,6 +2660,16 @@ public final class ChatMeViewModel: ObservableObject {
            let nonce = items["nonce"], !nonce.isEmpty,
            let proof = items["proof"], !proof.isEmpty {
             await completeAdminModeActivation(nonce: nonce, proof: proof)
+            return
+        }
+
+        if host == "join" || host == "invite" {
+            let code = items["code"] ?? url.lastPathComponent
+            if isAuthenticated, !code.isEmpty {
+                _ = await joinGroupByInviteCode(code)
+            } else if !code.isEmpty {
+                pendingWidgetDeepLinkURL = url
+            }
             return
         }
 

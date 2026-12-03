@@ -1,5 +1,8 @@
 import SwiftUI
 import AVFoundation
+#if canImport(ReplayKit)
+import ReplayKit
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -214,6 +217,7 @@ public struct ActiveCallFullScreenView: View {
     @State private var isSpeakerOn: Bool = true
     @State private var isCameraEnabled: Bool = true
     @State private var useFrontCamera: Bool = true
+    @State private var isSharingScreen: Bool = false
 
     public init(call: ChatMeCallRecord) {
         self.call = call
@@ -262,10 +266,27 @@ public struct ActiveCallFullScreenView: View {
 
             VStack(spacing: 18) {
                 HStack {
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                            vm.isActiveCallMinimizedPiP = true
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "pip.enter")
+                                .font(.system(size: 13, weight: .bold))
+                            Text("Réduire")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                    }
+
                     HStack(spacing: 6) {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 11))
-                        Text("Viple ChatMe · Appel chiffré")
+                        Text(isSharingScreen ? "Partage d'écran actif" : "Appel chiffré")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                     }
                     .foregroundStyle(.white.opacity(0.78))
@@ -409,6 +430,29 @@ public struct ActiveCallFullScreenView: View {
                             } else {
                                 configureCallAudioSession(speaker: isSpeakerOn)
                             }
+                            ChatMeHaptics.light()
+                        }
+
+                        callControlCircle(
+                            icon: isSharingScreen ? "rectangle.inset.filled.and.person.filled" : "rectangle.on.rectangle.angled",
+                            active: isSharingScreen,
+                            label: "Écran"
+                        ) {
+                            #if canImport(ReplayKit)
+                            let rec = RPScreenRecorder.shared()
+                            if isSharingScreen {
+                                rec.stopCapture { _ in }
+                                isSharingScreen = false
+                            } else if rec.isAvailable {
+                                rec.startCapture(handler: { _, _, _ in }, completionHandler: { err in
+                                    Task { @MainActor in
+                                        isSharingScreen = (err == nil)
+                                    }
+                                })
+                            }
+                            #else
+                            isSharingScreen.toggle()
+                            #endif
                             ChatMeHaptics.light()
                         }
 

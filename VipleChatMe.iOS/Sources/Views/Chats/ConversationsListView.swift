@@ -17,29 +17,45 @@ public struct ConversationsListView: View {
     @State private var showingStoryComposer: Bool = false
     @State private var showingStoriesHub: Bool = false
     @State private var showingRemindersSheet: Bool = false
+    @State private var showingFoldersSheet: Bool = false
+    @State private var showingVaultSheet: Bool = false
+    @State private var showingAccountSwitcher: Bool = false
     @State private var selectedStoryGroup: ChatMeStoryGroup? = nil
 
     public init() {}
 
     private var filteredConversations: [ChatMeConversation] {
+        let unlockedPool = vm.conversations.filter { !$0.isLocked }
         let base: [ChatMeConversation]
-        switch vm.activeChatFilter {
-        case .all:
-            base = vm.conversations.filter { !$0.isArchived }
-        case .unread:
-            base = vm.conversations.filter { !$0.isArchived && $0.unreadCount > 0 }
-        case .groups:
-            base = vm.conversations.filter { !$0.isArchived && $0.isGroup }
-        case .favorites:
-            let favIds = Set(vm.contacts.filter { $0.isFavorite }.map(\.id))
-            base = vm.conversations.filter { conv in
+        if let customFolderId = vm.activeCustomFolderId,
+           let folder = vm.chatFolders.first(where: { $0.id == customFolderId }) {
+            let explicitIds = Set(folder.conversationIds)
+            base = unlockedPool.filter { conv in
                 guard !conv.isArchived else { return false }
-                if conv.isPinned { return true }
-                if let p = conv.peer { return favIds.contains(p.id) }
+                if folder.includeUnreadOnly && conv.unreadCount == 0 { return false }
+                if explicitIds.contains(conv.id) { return true }
+                if folder.includeGroups && conv.isGroup { return true }
                 return false
             }
-        case .archived:
-            base = vm.conversations.filter { $0.isArchived }
+        } else {
+            switch vm.activeChatFilter {
+            case .all:
+                base = unlockedPool.filter { !$0.isArchived }
+            case .unread:
+                base = unlockedPool.filter { !$0.isArchived && $0.unreadCount > 0 }
+            case .groups:
+                base = unlockedPool.filter { !$0.isArchived && $0.isGroup }
+            case .favorites:
+                let favIds = Set(vm.contacts.filter { $0.isFavorite }.map(\.id))
+                base = unlockedPool.filter { conv in
+                    guard !conv.isArchived else { return false }
+                    if conv.isPinned { return true }
+                    if let p = conv.peer { return favIds.contains(p.id) }
+                    return false
+                }
+            case .archived:
+                base = unlockedPool.filter { $0.isArchived }
+            }
         }
 
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -122,6 +138,13 @@ public struct ConversationsListView: View {
                                         Label(conv.isMuted ? "Réactiver" : "Sourdine", systemImage: conv.isMuted ? "bell.fill" : "bell.slash.fill")
                                     }
                                     .tint(.orange)
+
+                                    Button {
+                                        Task { await vm.toggleConversationVaultLock(conv) }
+                                    } label: {
+                                        Label("Coffre Face ID", systemImage: "faceid")
+                                    }
+                                    .tint(ChatMePalette.aquaMint)
                                 }
                             }
                         }
@@ -147,6 +170,18 @@ public struct ConversationsListView: View {
                             size: 32,
                             isOnline: true
                         )
+                    }
+                    .contextMenu {
+                        Button {
+                            showingNoteComposer = true
+                        } label: {
+                            Label("Modifier ma note", systemImage: "bubble.left.fill")
+                        }
+                        Button {
+                            showingAccountSwitcher = true
+                        } label: {
+                            Label("Changer ou ajouter un compte…", systemImage: "person.2.badge.gearshape.fill")
+                        }
                     }
                 }
 
@@ -212,6 +247,20 @@ public struct ConversationsListView: View {
                     navigationPath = [rem.conversationId]
                 }
                 .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingFoldersSheet) {
+                ChatFoldersManagerSheet()
+                    .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingVaultSheet) {
+                SecretLockedVaultSheet { convId in
+                    navigationPath = [convId]
+                }
+                .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingAccountSwitcher) {
+                MultiAccountSwitcherSheet()
+                    .environmentObject(vm)
             }
             .fullScreenCover(isPresented: $showingStoryComposer) {
                 StoryComposerSheet()
@@ -393,9 +442,10 @@ public struct ConversationsListView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(ChatMeViewModel.ChatFilter.allCases) { filter in
-                    let isSelected = vm.activeChatFilter == filter
+                    let isSelected = vm.activeCustomFolderId == nil && vm.activeChatFilter == filter
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.activeCustomFolderId = nil
                             vm.activeChatFilter = filter
                         }
                     } label: {
@@ -408,6 +458,63 @@ public struct ConversationsListView: View {
                                     .fill(isSelected ? AnyShapeStyle(ChatMePalette.brandGradient) : AnyShapeStyle(ChatMePalette.subtleFill(for: colorScheme)))
                             )
                             .foregroundStyle(isSelected ? .white : ChatMePalette.secondaryText(for: colorScheme))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(vm.chatFolders) { folder in
+                    let isSelected = vm.activeCustomFolderId == folder.id
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            vm.activeCustomFolderId = isSelected ? nil : folder.id
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: folder.icon)
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text(folder.name)
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule().fill(
+                                isSelected
+                                    ? AnyShapeStyle(Color(chatMeHex: folder.colorHex))
+                                    : AnyShapeStyle(ChatMePalette.subtleFill(for: colorScheme))
+                            )
+                        )
+                        .foregroundStyle(isSelected ? .white : ChatMePalette.secondaryText(for: colorScheme))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    showingFoldersSheet = true
+                } label: {
+                    Label("Dossiers", systemImage: "folder.badge.plus")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                        .foregroundStyle(ChatMePalette.electricBlue)
+                }
+                .buttonStyle(.plain)
+
+                if vm.conversations.contains(where: \.isLocked) {
+                    Button {
+                        Task {
+                            if await vm.unlockSecretVaultWithBiometrics() {
+                                showingVaultSheet = true
+                            }
+                        }
+                    } label: {
+                        Label("Coffre", systemImage: "faceid")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(ChatMePalette.aquaMint.opacity(0.16)))
+                            .foregroundStyle(ChatMePalette.aquaMint)
                     }
                     .buttonStyle(.plain)
                 }

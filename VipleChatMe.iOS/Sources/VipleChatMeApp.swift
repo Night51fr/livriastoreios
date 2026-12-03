@@ -85,9 +85,14 @@ public struct VipleChatMeApp: App {
                 .environmentObject(vm)
                 .environmentObject(audio)
                 .environmentObject(notifManager)
-                .fullScreenCover(item: $vm.activeCall) { call in
-                    ActiveCallFullScreenView(call: call)
-                        .environmentObject(vm)
+                .fullScreenCover(isPresented: Binding(
+                    get: { vm.activeCall != nil && !vm.isActiveCallMinimizedPiP },
+                    set: { _ in }
+                )) {
+                    if let call = vm.activeCall {
+                        ActiveCallFullScreenView(call: call)
+                            .environmentObject(vm)
+                    }
                 }
                 .task {
                     await vm.bootstrapInitialSession()
@@ -166,7 +171,7 @@ private struct ChatMeRootExperienceShellView: View {
         case ready
     }
 
-    @State private var launchStage: LaunchExperienceStage = .cenelisAppsIntro
+    @State private var launchStage: LaunchExperienceStage = ChatMeViewModel.isCenelisStartupIntroEnabled ? .cenelisAppsIntro : .chatMeSplash
     @State private var chatMeMinimumSplashDone: Bool = false
 
     var body: some View {
@@ -196,6 +201,17 @@ private struct ChatMeRootExperienceShellView: View {
                 }
             }
 
+            if launchStage == .ready, let call = vm.activeCall, vm.isActiveCallMinimizedPiP {
+                HStack {
+                    Spacer()
+                    FloatingActiveCallPiPOverlay(call: call)
+                        .environmentObject(vm)
+                        .padding(.trailing, 14)
+                        .padding(.top, 52)
+                }
+                .zIndex(95)
+            }
+
             if launchStage == .ready, let toast = vm.toastBannerMessage {
                 Text(toast)
                     .font(.system(size: 13.5, weight: .bold, design: .rounded))
@@ -210,6 +226,11 @@ private struct ChatMeRootExperienceShellView: View {
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(99)
+            }
+        }
+        .onAppear {
+            if launchStage == .chatMeSplash && !chatMeMinimumSplashDone {
+                transitionFromEcosystemPortalToAppSplash()
             }
         }
         .onChange(of: vm.isBootstrappingLaunch) { _, isBootstrapping in

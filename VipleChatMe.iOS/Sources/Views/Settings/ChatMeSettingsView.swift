@@ -10,6 +10,7 @@ public struct ChatMeSettingsView: View {
     @State private var selectedAvatarItem: PhotosPickerItem? = nil
     @State private var showingSignOutConfirm: Bool = false
     @State private var showingAdminStoryComposer: Bool = false
+    @State private var showingMultiAccountSwitcher: Bool = false
     @State private var readReceipts: Bool = true
     @State private var onlineVisible: Bool = true
     @State private var locationSharing: Bool = false
@@ -39,6 +40,25 @@ public struct ChatMeSettingsView: View {
                                 .environmentObject(vm)
                         } label: {
                             Label("Aperçu de mon profil public", systemImage: "person.crop.rectangle.stack.fill")
+                        }
+
+                        Button {
+                            showingMultiAccountSwitcher = true
+                        } label: {
+                            HStack {
+                                Label("Changer ou ajouter un compte", systemImage: "person.2.badge.gearshape.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                                Spacer()
+                                if vm.savedAccounts.count > 1 {
+                                    Text("\(vm.savedAccounts.count) comptes")
+                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.15)))
+                                        .foregroundStyle(ChatMePalette.electricBlue)
+                                }
+                            }
                         }
 
                         if let gaming = vm.me.gamerHub, gaming.hasProfile {
@@ -272,6 +292,18 @@ public struct ChatMeSettingsView: View {
                             Task { _ = await vm.updateProfile(locationSharingEnabled: val) }
                         }
 
+                        Toggle(isOn: $vm.showCenelisStartupIntro) {
+                            Label("Intro « Cenelis Apps » au démarrage", systemImage: "sparkles.tv.fill")
+                        }
+                        .tint(ChatMePalette.electricBlue)
+
+                        NavigationLink {
+                            ChatMeStorageManagerView()
+                                .environmentObject(vm)
+                        } label: {
+                            Label("Stockage & cache local", systemImage: "internaldrive.fill")
+                        }
+
                         NavigationLink {
                             BlockedUsersListView()
                                 .environmentObject(vm)
@@ -307,6 +339,21 @@ public struct ChatMeSettingsView: View {
                             ChatMeCreditsView()
                         } label: {
                             Label("Crédits", systemImage: "heart.text.square.fill")
+                        }
+
+                        NavigationLink {
+                            ChatMeChangelogsView()
+                        } label: {
+                            HStack {
+                                Label("Mises à jour", systemImage: "sparkles.rectangle.stack.fill")
+                                Spacer()
+                                Text("2026.12.3")
+                                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                            }
                         }
                     }
 
@@ -348,6 +395,10 @@ public struct ChatMeSettingsView: View {
             }
             .fullScreenCover(isPresented: $showingAdminStoryComposer) {
                 StoryComposerSheet()
+                    .environmentObject(vm)
+            }
+            .sheet(isPresented: $showingMultiAccountSwitcher) {
+                MultiAccountSwitcherSheet()
                     .environmentObject(vm)
             }
             .onChange(of: selectedAvatarItem) { _, item in

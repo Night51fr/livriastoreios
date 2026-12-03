@@ -447,6 +447,16 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var isPinned: Bool
     public var isMuted: Bool
     public var isArchived: Bool
+    public var isLocked: Bool
+    public var slowModeSeconds: Int
+    public var approvalRequired: Bool
+    public var inviteCode: String
+    public var pendingJoinRequestsCount: Int
+    public var activeGroupCallRoom: String
+    public var activeGroupCallIsVideo: Bool
+    public var nicknames: [String: String]
+    public var topics: [ChatMeTopic]
+    public var watchSession: ChatMeWatchSession?
     public var unreadCount: Int
     public var isOnline: Bool
     public var peer: ChatMeUser?
@@ -458,6 +468,8 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var isOtpService: Bool { kind == "service_otp" }
     public var isDeliveryService: Bool { kind == "service_delivery" }
     public var hasActiveEphemeralMode: Bool { ephemeralMode == "after_read" || ephemeralMode == "24h" }
+    public var hasActiveGroupCall: Bool { !activeGroupCallRoom.isEmpty }
+    public var canModerateGroup: Bool { myRole == "admin" || myRole == "owner" || myRole == "moderator" }
 
     enum CodingKeys: String, CodingKey {
         case id, kind, title, description, avatarUrl, avatarColor, themeId, wallpaperUrl
@@ -466,7 +478,10 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
         case disappearingSeconds, ephemeralMode, isReadOnly, isVerified, serviceBrandDomain
         case mailRteEnabled, privateRteEnabled, pinnedMessageId, pinnedMessage, createdById
         case lastMessageAtUtc, lastMessagePreview, lastSenderId
-        case myRole, isPinned, isMuted, isArchived, unreadCount, isOnline
+        case myRole, isPinned, isMuted, isArchived, isLocked
+        case slowModeSeconds, approvalRequired, inviteCode, pendingJoinRequestsCount
+        case activeGroupCallRoom, activeGroupCallIsVideo, nicknames, topics, watchSession
+        case unreadCount, isOnline
         case peer, members, typingUsers
     }
 
@@ -509,6 +524,16 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
+        isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        slowModeSeconds = try c.decodeIfPresent(Int.self, forKey: .slowModeSeconds) ?? 0
+        approvalRequired = try c.decodeIfPresent(Bool.self, forKey: .approvalRequired) ?? false
+        inviteCode = try c.decodeIfPresent(String.self, forKey: .inviteCode) ?? ""
+        pendingJoinRequestsCount = try c.decodeIfPresent(Int.self, forKey: .pendingJoinRequestsCount) ?? 0
+        activeGroupCallRoom = try c.decodeIfPresent(String.self, forKey: .activeGroupCallRoom) ?? ""
+        activeGroupCallIsVideo = try c.decodeIfPresent(Bool.self, forKey: .activeGroupCallIsVideo) ?? false
+        nicknames = try c.decodeIfPresent([String: String].self, forKey: .nicknames) ?? [:]
+        topics = try c.decodeIfPresent([ChatMeTopic].self, forKey: .topics) ?? []
+        watchSession = try c.decodeIfPresent(ChatMeWatchSession.self, forKey: .watchSession)
         unreadCount = try c.decodeIfPresent(Int.self, forKey: .unreadCount) ?? 0
         isOnline = try c.decodeIfPresent(Bool.self, forKey: .isOnline) ?? false
         peer = decodedPeer
@@ -605,6 +630,18 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
     public var ephemeralPolicy: String
     public var otpCode: String
     public var otpInterceptId: String
+    public var isViewOnce: Bool
+    public var isViewOnceConsumed: Bool
+    public var sendEffect: String
+    public var isHdMedia: Bool
+    public var topicId: Int?
+    public var threadRootId: Int?
+    public var threadRepliesCount: Int
+    public var eventPayload: ChatMeEventPayload?
+    public var gamePayload: ChatMeMiniGamePayload?
+    public var musicPayload: ChatMeMusicPayload?
+    public var taskPayload: ChatMeTaskPayload?
+    public var bookPayload: ChatMeBookPayload?
     public var receiptState: String
     public var reactions: [ChatMeReactionSummary]
     public var createdAtUtc: String
@@ -618,6 +655,7 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
         case isMailRteEncrypted, isPrivateRte, privateRteEnvelopeJson, mrteId, mrteVerified, mrteContainerUrl
         case editedAtUtc, deletedForEveryone, isStarred
         case isSilent, expiresAtUtc, ephemeralPolicy, otpCode, otpInterceptId
+        case isViewOnce, isViewOnceConsumed, sendEffect, isHdMedia, topicId, threadRootId, threadRepliesCount, extraPayload
         case receiptState, reactions, createdAtUtc
     }
 
@@ -666,6 +704,39 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
         ephemeralPolicy = try c.decodeIfPresent(String.self, forKey: .ephemeralPolicy) ?? ""
         otpCode = try c.decodeIfPresent(String.self, forKey: .otpCode) ?? ""
         otpInterceptId = try c.decodeIfPresent(String.self, forKey: .otpInterceptId) ?? ""
+        isViewOnce = try c.decodeIfPresent(Bool.self, forKey: .isViewOnce) ?? false
+        isViewOnceConsumed = try c.decodeIfPresent(Bool.self, forKey: .isViewOnceConsumed) ?? false
+        sendEffect = try c.decodeIfPresent(String.self, forKey: .sendEffect) ?? ""
+        isHdMedia = try c.decodeIfPresent(Bool.self, forKey: .isHdMedia) ?? false
+        topicId = try c.decodeIfPresent(Int.self, forKey: .topicId)
+        threadRootId = try c.decodeIfPresent(Int.self, forKey: .threadRootId)
+        threadRepliesCount = try c.decodeIfPresent(Int.self, forKey: .threadRepliesCount) ?? 0
+        let decodedKindLower = kind.lowercased()
+        if decodedKindLower == "event" {
+            eventPayload = try? c.decodeIfPresent(ChatMeEventPayload.self, forKey: .extraPayload)
+        } else {
+            eventPayload = nil
+        }
+        if decodedKindLower == "game" {
+            gamePayload = try? c.decodeIfPresent(ChatMeMiniGamePayload.self, forKey: .extraPayload)
+        } else {
+            gamePayload = nil
+        }
+        if decodedKindLower == "music" {
+            musicPayload = try? c.decodeIfPresent(ChatMeMusicPayload.self, forKey: .extraPayload)
+        } else {
+            musicPayload = nil
+        }
+        if decodedKindLower == "task" {
+            taskPayload = try? c.decodeIfPresent(ChatMeTaskPayload.self, forKey: .extraPayload)
+        } else {
+            taskPayload = nil
+        }
+        if decodedKindLower == "book" {
+            bookPayload = try? c.decodeIfPresent(ChatMeBookPayload.self, forKey: .extraPayload)
+        } else {
+            bookPayload = nil
+        }
         receiptState = try c.decodeIfPresent(String.self, forKey: .receiptState) ?? "delivered"
         reactions = try c.decodeIfPresent([ChatMeReactionSummary].self, forKey: .reactions) ?? []
         createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
@@ -1080,6 +1151,8 @@ public struct ChatMeBootstrapResponse: Codable, Sendable {
     public var otpRoutingDecision: String?
     public var otpInterceptedMails: [ChatMeOtpInterceptedMail]?
     public var deliverySubscriptions: [ChatMeDeliverySubscription]?
+    public var chatFolders: [ChatMeFolder]?
+    public var customStickers: [ChatMeCustomSticker]?
     public var themes: [ChatMeThemePreset]
     public var serverTimeUtc: String?
 }
@@ -1565,4 +1638,402 @@ public struct ChatMeFeedResponse: Codable, Sendable {
     public var error: String?
     public var post: ChatMeFeedPost?
     public var posts: [ChatMeFeedPost]?
+}
+
+// MARK: - Modèles Wave 5 (`ChatMe 2026.12.3`) : Dossiers, Sujets, Stickers détourés, Événements RSVP, Mini-jeux, Écoute synchronisée, Multi-comptes, Stockage & IA
+
+public struct ChatMeFolder: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var name: String
+    public var icon: String
+    public var colorHex: String
+    public var includeGroups: Bool
+    public var includeUnreadOnly: Bool
+    public var conversationIds: [Int]
+    public var sortOrder: Int
+
+    public init(
+        id: Int = 0,
+        name: String,
+        icon: String = "folder.fill",
+        colorHex: String = "#1A66FF",
+        includeGroups: Bool = false,
+        includeUnreadOnly: Bool = false,
+        conversationIds: [Int] = [],
+        sortOrder: Int = 0
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.colorHex = colorHex
+        self.includeGroups = includeGroups
+        self.includeUnreadOnly = includeUnreadOnly
+        self.conversationIds = conversationIds
+        self.sortOrder = sortOrder
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, icon, colorHex, includeGroups, includeUnreadOnly, conversationIds, sortOrder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Dossier"
+        icon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "folder.fill"
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex) ?? "#1A66FF"
+        includeGroups = try c.decodeIfPresent(Bool.self, forKey: .includeGroups) ?? false
+        includeUnreadOnly = try c.decodeIfPresent(Bool.self, forKey: .includeUnreadOnly) ?? false
+        conversationIds = try c.decodeIfPresent([Int].self, forKey: .conversationIds) ?? []
+        sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
+    }
+}
+
+public struct ChatMeFoldersResponse: Codable, Sendable {
+    public var ok: Bool
+    public var folders: [ChatMeFolder]?
+}
+
+public struct ChatMeTopic: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var title: String
+    public var emoji: String
+    public var colorHex: String
+    public var createdById: Int
+    public var createdAtUtc: String
+    public var messagesCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, emoji, colorHex, createdById, createdAtUtc, messagesCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Sujet"
+        emoji = try c.decodeIfPresent(String.self, forKey: .emoji) ?? "💬"
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex) ?? "#1A66FF"
+        createdById = try c.decodeIfPresent(Int.self, forKey: .createdById) ?? 0
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+        messagesCount = try c.decodeIfPresent(Int.self, forKey: .messagesCount) ?? 0
+    }
+}
+
+public struct ChatMeTopicsResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var topics: [ChatMeTopic]?
+    public var conversation: ChatMeConversation?
+}
+
+public struct ChatMeThreadResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var rootMessage: ChatMeMessage?
+    public var replies: [ChatMeMessage]?
+}
+
+public struct ChatMeCustomSticker: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var mediaUrl: String
+    public var label: String
+    public var createdAtUtc: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, mediaUrl, label, createdAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        mediaUrl = try c.decodeIfPresent(String.self, forKey: .mediaUrl) ?? ""
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+    }
+}
+
+public struct ChatMeCustomStickersResponse: Codable, Sendable {
+    public var ok: Bool
+    public var stickers: [ChatMeCustomSticker]?
+}
+
+public struct ChatMeWatchSession: Codable, Hashable, Sendable {
+    public var conversationId: Int
+    public var mediaTitle: String
+    public var artistSubtitle: String
+    public var streamUrl: String
+    public var coverUrl: String
+    public var isPlaying: Bool
+    public var positionSec: Double
+    public var updatedById: Int
+    public var updatedByName: String
+    public var updatedAtUtc: String
+
+    enum CodingKeys: String, CodingKey {
+        case conversationId, mediaTitle, artistSubtitle, streamUrl, coverUrl
+        case isPlaying, positionSec, updatedById, updatedByName, updatedAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        conversationId = try c.decodeIfPresent(Int.self, forKey: .conversationId) ?? 0
+        mediaTitle = try c.decodeIfPresent(String.self, forKey: .mediaTitle) ?? ""
+        artistSubtitle = try c.decodeIfPresent(String.self, forKey: .artistSubtitle) ?? ""
+        streamUrl = try c.decodeIfPresent(String.self, forKey: .streamUrl) ?? ""
+        coverUrl = try c.decodeIfPresent(String.self, forKey: .coverUrl) ?? ""
+        isPlaying = try c.decodeIfPresent(Bool.self, forKey: .isPlaying) ?? false
+        positionSec = try c.decodeIfPresent(Double.self, forKey: .positionSec) ?? 0
+        updatedById = try c.decodeIfPresent(Int.self, forKey: .updatedById) ?? 0
+        updatedByName = try c.decodeIfPresent(String.self, forKey: .updatedByName) ?? ""
+        updatedAtUtc = try c.decodeIfPresent(String.self, forKey: .updatedAtUtc) ?? ""
+    }
+}
+
+public struct ChatMeWatchSyncResponse: Codable, Sendable {
+    public var ok: Bool?
+    public var conversationId: Int?
+    public var active: Bool
+    public var session: ChatMeWatchSession?
+}
+
+public struct ChatMeJoinRequestItem: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var conversationId: Int
+    public var user: ChatMeUser?
+    public var createdAtUtc: String
+}
+
+public struct ChatMeJoinRequestsResponse: Codable, Sendable {
+    public var ok: Bool
+    public var requests: [ChatMeJoinRequestItem]?
+    public var conversation: ChatMeConversation?
+}
+
+public struct ChatMeJoinByInviteResponse: Codable, Sendable {
+    public var ok: Bool
+    public var pendingApproval: Bool?
+    public var message: String?
+    public var error: String?
+    public var conversation: ChatMeConversation?
+}
+
+public struct ChatMeEventPayload: Codable, Hashable, Sendable {
+    public var title: String
+    public var startsAtUtc: String
+    public var locationLabel: String
+    public var description: String
+    public var goingIds: [Int]
+    public var maybeIds: [Int]
+    public var declinedIds: [Int]
+
+    enum CodingKeys: String, CodingKey {
+        case title, startsAtUtc, locationLabel, description, goingIds, maybeIds, declinedIds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Événement"
+        startsAtUtc = try c.decodeIfPresent(String.self, forKey: .startsAtUtc) ?? ""
+        locationLabel = try c.decodeIfPresent(String.self, forKey: .locationLabel) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        goingIds = try c.decodeIfPresent([Int].self, forKey: .goingIds) ?? []
+        maybeIds = try c.decodeIfPresent([Int].self, forKey: .maybeIds) ?? []
+        declinedIds = try c.decodeIfPresent([Int].self, forKey: .declinedIds) ?? []
+    }
+}
+
+public struct ChatMeMiniGamePayload: Codable, Hashable, Sendable {
+    public var gameType: String
+    public var title: String
+    public var question: String
+    public var options: [String]
+    public var correctIndex: Int
+    public var player1Id: Int
+    public var player1Name: String
+    public var player2Id: Int
+    public var player2Name: String
+    public var nextTurnPlayer: Int
+    public var status: String
+    public var winnerPlayer: Int
+    public var winnerName: String
+    public var cells: [String]
+    public var shotsOnP1: [Int]
+    public var shotsOnP2: [Int]
+    public var p1Ships: [Int]
+    public var p2Ships: [Int]
+    public var answers: [String: Int]
+
+    enum CodingKeys: String, CodingKey {
+        case gameType, title, question, options, correctIndex
+        case player1Id, player1Name, player2Id, player2Name
+        case nextTurnPlayer, status, winnerPlayer, winnerName
+        case cells, shotsOnP1, shotsOnP2, p1Ships, p2Ships, answers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        gameType = try c.decodeIfPresent(String.self, forKey: .gameType) ?? "tictactoe"
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Mini-jeu"
+        question = try c.decodeIfPresent(String.self, forKey: .question) ?? ""
+        options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
+        correctIndex = try c.decodeIfPresent(Int.self, forKey: .correctIndex) ?? 0
+        player1Id = try c.decodeIfPresent(Int.self, forKey: .player1Id) ?? 0
+        player1Name = try c.decodeIfPresent(String.self, forKey: .player1Name) ?? "Joueur 1"
+        player2Id = try c.decodeIfPresent(Int.self, forKey: .player2Id) ?? 0
+        player2Name = try c.decodeIfPresent(String.self, forKey: .player2Name) ?? ""
+        nextTurnPlayer = try c.decodeIfPresent(Int.self, forKey: .nextTurnPlayer) ?? 1
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "active"
+        winnerPlayer = try c.decodeIfPresent(Int.self, forKey: .winnerPlayer) ?? 0
+        winnerName = try c.decodeIfPresent(String.self, forKey: .winnerName) ?? ""
+        cells = try c.decodeIfPresent([String].self, forKey: .cells) ?? []
+        shotsOnP1 = try c.decodeIfPresent([Int].self, forKey: .shotsOnP1) ?? []
+        shotsOnP2 = try c.decodeIfPresent([Int].self, forKey: .shotsOnP2) ?? []
+        p1Ships = try c.decodeIfPresent([Int].self, forKey: .p1Ships) ?? []
+        p2Ships = try c.decodeIfPresent([Int].self, forKey: .p2Ships) ?? []
+        answers = try c.decodeIfPresent([String: Int].self, forKey: .answers) ?? [:]
+    }
+}
+
+public struct ChatMeMusicPayload: Codable, Hashable, Sendable {
+    public var title: String
+    public var artist: String
+    public var previewUrl: String
+    public var coverUrl: String
+
+    enum CodingKeys: String, CodingKey {
+        case title, artist, previewUrl, coverUrl
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Musique"
+        artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        previewUrl = try c.decodeIfPresent(String.self, forKey: .previewUrl) ?? ""
+        coverUrl = try c.decodeIfPresent(String.self, forKey: .coverUrl) ?? ""
+    }
+}
+
+public struct ChatMeTaskPayload: Codable, Hashable, Sendable {
+    public var done: Bool
+    public var completedBy: String
+
+    enum CodingKeys: String, CodingKey {
+        case done, completedBy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        done = try c.decodeIfPresent(Bool.self, forKey: .done) ?? false
+        completedBy = try c.decodeIfPresent(String.self, forKey: .completedBy) ?? ""
+    }
+}
+
+public struct ChatMeBookPayload: Codable, Hashable, Sendable {
+    public var title: String
+    public var author: String
+    public var coverUrl: String
+    public var url: String
+
+    enum CodingKeys: String, CodingKey {
+        case title, author, coverUrl, url
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        coverUrl = try c.decodeIfPresent(String.self, forKey: .coverUrl) ?? ""
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+    }
+}
+
+public struct ChatMeViewOnceOpenResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var mediaUrl: String?
+    public var mediaMime: String?
+    public var kind: String?
+    public var message: ChatMeMessage?
+}
+
+public struct ChatMeSavedAccountSession: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int { userId }
+    public var userId: Int
+    public var email: String
+    public var vipleMail: String
+    public var displayName: String
+    public var handle: String
+    public var avatarUrl: String
+    public var avatarColor: String
+    public var bearerToken: String
+    public var vipleToken: String
+
+    public init(
+        userId: Int,
+        email: String,
+        vipleMail: String,
+        displayName: String,
+        handle: String,
+        avatarUrl: String,
+        avatarColor: String,
+        bearerToken: String,
+        vipleToken: String
+    ) {
+        self.userId = userId
+        self.email = email
+        self.vipleMail = vipleMail
+        self.displayName = displayName
+        self.handle = handle
+        self.avatarUrl = avatarUrl
+        self.avatarColor = avatarColor
+        self.bearerToken = bearerToken
+        self.vipleToken = vipleToken
+    }
+}
+
+public struct ChatMeStorageConversationStat: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int { conversationId }
+    public var conversationId: Int
+    public var title: String
+    public var avatarUrl: String
+    public var avatarColor: String
+    public var mediaCount: Int
+    public var photosBytes: Int64
+    public var videosBytes: Int64
+    public var voicesBytes: Int64
+    public var filesBytes: Int64
+    public var totalBytes: Int64
+}
+
+public struct ChatMeStorageOverviewResponse: Codable, Sendable {
+    public var ok: Bool
+    public var totalBytes: Int64
+    public var photosBytes: Int64
+    public var videosBytes: Int64
+    public var voicesBytes: Int64
+    public var filesBytes: Int64
+    public var conversations: [ChatMeStorageConversationStat]
+}
+
+public struct ChatMeAiSummaryResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var analyzedCount: Int?
+    public var summary: String?
+    public var bullets: [String]?
+}
+
+public struct ChatMeAiWritingAssistResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var mode: String?
+    public var original: String?
+    public var rewritten: String?
+}
+
+public struct ChatMeGroupCallResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var call: ChatMeCallRecord?
+    public var conversation: ChatMeConversation?
 }

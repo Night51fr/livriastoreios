@@ -43,6 +43,25 @@ public struct ChatThreadView: View {
     @State private var reminderTargetMessage: ChatMeMessage? = nil
     @State private var showingOtpRecoverySheet: Bool = false
     @State private var showingFollowParcelSheet: Bool = false
+    @State private var showingVideoNoteRecorder: Bool = false
+    @State private var showingSendEffectPicker: Bool = false
+    @State private var showingFileImporter: Bool = false
+    @State private var showingEventComposer: Bool = false
+    @State private var showingMusicShareSheet: Bool = false
+    @State private var showingMiniGameLauncher: Bool = false
+    @State private var showingTopicCreator: Bool = false
+    @State private var showingNicknamesSheet: Bool = false
+    @State private var showingGroupModerationSheet: Bool = false
+    @State private var showingReportSheet: Bool = false
+    @State private var showingBlockConfirmAlert: Bool = false
+    @State private var showingAiSummarySheet: Bool = false
+    @State private var threadRootTarget: ChatMeMessage? = nil
+    @State private var viewOnceOpenPayload: (messageId: Int, url: URL, kind: String)? = nil
+    @State private var quickLookTarget: (url: URL, name: String)? = nil
+    @State private var stickerCutoutPhotoItem: PhotosPickerItem? = nil
+    #if canImport(UIKit)
+    @State private var pendingEditorUIImage: UIImage? = nil
+    #endif
 
     private var quickReactions: [String] {
         let fav = conversation?.quickReactionEmoji.trimmingCharacters(in: .whitespacesAndNewlines) ?? "❤️"
@@ -92,6 +111,19 @@ public struct ChatThreadView: View {
                     ephemeralModeBanner
                 }
 
+                if conversation?.hasActiveGroupCall == true {
+                    activeGroupCallJoinBanner
+                }
+
+                if let ws = conversation?.watchSession {
+                    WatchTogetherBannerView(session: ws)
+                        .environmentObject(vm)
+                }
+
+                if let topics = conversation?.topics, !topics.isEmpty {
+                    topicsHorizontalBar(topics)
+                }
+
                 if let pinned = conversation?.pinnedMessage {
                     pinnedMessageBanner(pinned)
                 }
@@ -106,6 +138,7 @@ public struct ChatThreadView: View {
                             ForEach(messages) { msg in
                                 MessageBubbleRow(
                                     message: msg,
+                                    myUserId: vm.me.id,
                                     isMine: msg.senderId == vm.me.id,
                                     isGroup: conversation?.isGroup ?? false,
                                     isReadOnlyChat: conversation?.isReadOnly ?? false,
@@ -118,6 +151,39 @@ public struct ChatThreadView: View {
                                     inlineTranslation: vm.translationsByMessageId[msg.id],
                                     isTranslating: vm.translatingMessageIds.contains(msg.id),
                                     onReply: { replyTarget = msg },
+                                    onOpenThread: { threadRootTarget = msg },
+                                    onOpenViewOnce: {
+                                        Task {
+                                            if let res = await vm.openViewOnceMedia(message: msg),
+                                               let rawUrl = res.mediaUrl,
+                                               let resolved = ChatMeAPIClient.shared.resolveMediaURL(rawUrl) {
+                                                viewOnceOpenPayload = (msg.id, resolved, res.kind ?? msg.kind)
+                                            }
+                                        }
+                                    },
+                                    onOpenDocument: { url, name in
+                                        quickLookTarget = (url, name)
+                                    },
+                                    onCreateCutoutStickerFromImage: { url in
+                                        #if canImport(UIKit)
+                                        Task {
+                                            if let raw = try? await ChatMeAPIClient.shared.downloadRawData(from: url),
+                                               let img = UIImage(data: raw),
+                                               let png = SubjectCutoutExtractor.isolateSubjectPNG(from: img) {
+                                                await vm.createAndSaveCutoutSticker(pngData: png, label: "Sticker")
+                                            }
+                                        }
+                                        #endif
+                                    },
+                                    onEventRsvp: { status in
+                                        Task { await vm.rsvpToEvent(messageId: msg.id, status: status, in: conversationId) }
+                                    },
+                                    onGameMove: { moveIdx in
+                                        Task { await vm.playMiniGameMove(messageId: msg.id, moveIndex: moveIdx, in: conversationId) }
+                                    },
+                                    onToggleTask: {
+                                        Task { await vm.toggleSharedTask(messageId: msg.id, in: conversationId) }
+                                    },
                                     onRemind: { reminderTargetMessage = msg },
                                     onRestoreOtpMail: { interceptId in
                                         Task { _ = await vm.restoreInterceptedOtpMail(interceptId: interceptId) }
@@ -264,6 +330,11 @@ public struct ChatThreadView: View {
 
                 composerContainer
             }
+
+            if let screenEff = vm.activeScreenEffect {
+                FullScreenMessageEffectOverlay(effect: screenEff)
+                    .zIndex(90)
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -272,27 +343,47 @@ public struct ChatThreadView: View {
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if let peer = conversation?.peer, conversation?.isReadOnly != true {
-                    Button {
-                        Task { await vm.startCall(with: peer, isVideo: false) }
-                    } label: {
-                        Image(systemName: "phone.fill")
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundStyle(activeTheme.primaryColor)
-                    }
-
-                    Button {
-                        Task { await vm.startCall(with: peer, isVideo: true) }
-                    } label: {
-                        Image(systemName: "video.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(activeTheme.primaryColor)
+                if conversation?.isReadOnly != true {
+                    if let peer = conversation?.peer {
+                        Button {
+                            Task { await vm.startCall(with: peer, isVideo: false) }
+                        } label: {
+                            Image(systemName: "phone.fill")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(activeTheme.primaryColor)
+                        }
+                    } else if conversation?.isGroup == true {
+                        Button {
+                            Task { await vm.startOrJoinGroupCall(conversationId: conversationId, isVideo: false) }
+                        } label: {
+                            Image(systemName: "phone.fill")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(activeTheme.primaryColor)
+                        }
                     }
                 }
 
-                if conversation?.isReadOnly != true {
-                    Menu {
-                        Section("Mode éphémère de la conversation") {
+                Menu {
+                    if conversation?.isReadOnly != true {
+                        Button {
+                            if let peer = conversation?.peer {
+                                Task { await vm.startCall(with: peer, isVideo: true) }
+                            } else if conversation?.isGroup == true {
+                                Task { await vm.startOrJoinGroupCall(conversationId: conversationId, isVideo: true) }
+                            }
+                        } label: {
+                            Label("Appel vidéo", systemImage: "video.fill")
+                        }
+                    }
+
+                    Button {
+                        showingConversationSearchSheet = true
+                    } label: {
+                        Label("Recherche", systemImage: "magnifyingglass")
+                    }
+
+                    if conversation?.isReadOnly != true {
+                        Menu {
                             Button {
                                 Task { await vm.updateConversationSettings(conversationId: conversationId, ephemeralMode: "off") }
                             } label: {
@@ -305,7 +396,7 @@ public struct ChatThreadView: View {
                                 Task { await vm.updateConversationSettings(conversationId: conversationId, ephemeralMode: "after_read") }
                             } label: {
                                 Label(
-                                    "Effacer après lecture",
+                                    "Après lecture",
                                     systemImage: (conversation?.ephemeralMode == "after_read") ? "checkmark.circle.fill" : "eye.trianglebadge.exclamationmark"
                                 )
                             }
@@ -313,33 +404,100 @@ public struct ChatThreadView: View {
                                 Task { await vm.updateConversationSettings(conversationId: conversationId, ephemeralMode: "24h") }
                             } label: {
                                 Label(
-                                    "Effacer après 24 heures",
+                                    "Après 24 heures",
                                     systemImage: (conversation?.ephemeralMode == "24h") ? "checkmark.circle.fill" : "clock.arrow.circlepath"
                                 )
                             }
+                        } label: {
+                            Label(
+                                conversation?.hasActiveEphemeralMode == true ? "Mode éphémère (actif)" : "Mode éphémère",
+                                systemImage: "hourglass"
+                            )
                         }
-                    } label: {
-                        Image(systemName: conversation?.hasActiveEphemeralMode == true ? "hourglass.circle.fill" : "hourglass")
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundStyle(conversation?.hasActiveEphemeralMode == true ? ChatMePalette.violetPulse : activeTheme.primaryColor)
                     }
-                }
 
-                if !scheduledMessages.isEmpty {
+                    Divider()
+
                     Button {
-                        showingScheduledQueueSheet = true
+                        showingAiSummarySheet = true
                     } label: {
-                        Image(systemName: "clock.badge.checkmark")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(ChatMePalette.starAmber)
+                        Label("Résumer les messages (IA)", systemImage: "sparkles")
                     }
-                }
 
-                Button {
-                    showingConversationSearchSheet = true
+                    if conversation?.isReadOnly != true {
+                        Button {
+                            showingMusicShareSheet = true
+                        } label: {
+                            Label("Écouter ensemble", systemImage: "music.quarternote.3")
+                        }
+
+                        Button {
+                            showingNicknamesSheet = true
+                        } label: {
+                            Label("Surnoms dans la discussion", systemImage: "tag.fill")
+                        }
+
+                        if conversation?.isGroup == true {
+                            Button {
+                                showingTopicCreator = true
+                            } label: {
+                                Label("Nouveau sujet (Topic)", systemImage: "bubble.left.and.text.bubble.right.fill")
+                            }
+
+                            Button {
+                                showingGroupModerationSheet = true
+                            } label: {
+                                Label("Rôles, mode lent & invitation", systemImage: "shield.lefthalf.filled.badge.checkmark")
+                            }
+                        }
+
+                        if let conv = conversation {
+                            Button {
+                                Task { await vm.toggleConversationVaultLock(conv) }
+                            } label: {
+                                Label(conv.isLocked ? "Déverrouiller du coffre" : "Verrouiller par Face ID", systemImage: "faceid")
+                            }
+                        }
+                    }
+
+                    if !scheduledMessages.isEmpty {
+                        Button {
+                            showingScheduledQueueSheet = true
+                        } label: {
+                            Label("Messages programmés (\(scheduledMessages.count))", systemImage: "clock.badge.checkmark")
+                        }
+                    }
+
+                    if conversation?.isReadOnly != true {
+                        Divider()
+
+                        Button {
+                            showingReportSheet = true
+                        } label: {
+                            Label("Signaler", systemImage: "exclamationmark.bubble.fill")
+                        }
+
+                        if let peer = conversation?.peer, peer.handle != "chatme" {
+                            let isAlreadyBlocked = peer.isBlockedByMe || vm.blockedUsers.contains(where: { $0.id == peer.id })
+                            if isAlreadyBlocked {
+                                Button {
+                                    Task { await vm.unblockUser(peerUserId: peer.id) }
+                                } label: {
+                                    Label("Débloquer", systemImage: "hand.raised.slash.fill")
+                                }
+                            } else {
+                                Button(role: .destructive) {
+                                    showingBlockConfirmAlert = true
+                                } label: {
+                                    Label("Bloquer", systemImage: "hand.raised.fill")
+                                }
+                            }
+                        }
+                    }
                 } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "ellipsis.circle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(activeTheme.primaryColor)
                 }
             }
         }
@@ -520,6 +678,161 @@ public struct ChatThreadView: View {
             FollowDeliveryParcelSheet()
                 .environmentObject(vm)
         }
+        .sheet(isPresented: $showingVideoNoteRecorder) {
+            VideoNoteRecorderSheet(conversationId: conversationId, isSilent: sendSilently)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingSendEffectPicker) {
+            SendEffectPickerSheet(draftPreview: draftText) { effectId in
+                submitTextOrEdit(forceImmediate: true, explicitEffect: effectId)
+            }
+        }
+        .sheet(isPresented: $showingEventComposer) {
+            EventComposerSheet(conversationId: conversationId)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingMusicShareSheet) {
+            ShareMusicAndWatchTogetherSheet(conversationId: conversationId)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingMiniGameLauncher) {
+            MiniGameLauncherSheet(conversationId: conversationId)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingTopicCreator) {
+            TopicCreatorSheet(conversationId: conversationId)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingNicknamesSheet) {
+            ConversationNicknamesSheet(conversationId: conversationId)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingGroupModerationSheet) {
+            GroupModerationAndInviteSheet(conversationId: conversationId)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingReportSheet) {
+            ReportConversationUserSheet(
+                conversationId: conversationId,
+                targetUser: conversation?.peer,
+                conversationTitle: conversation?.title ?? "Discussion"
+            )
+            .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingAiSummarySheet) {
+            AiConversationSummarySheet(
+                conversationId: conversationId,
+                conversationTitle: conversation?.title ?? "Discussion"
+            )
+            .environmentObject(vm)
+        }
+        .sheet(item: $threadRootTarget) { rootMsg in
+            MessageThreadSheet(rootMessage: rootMsg)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: Binding(
+            get: { quickLookTarget != nil },
+            set: { if !$0 { quickLookTarget = nil } }
+        )) {
+            if let q = quickLookTarget {
+                InAppDocumentQuickLookSheet(remoteURL: q.url, fileName: q.name)
+            }
+        }
+        #if canImport(UIKit)
+        .fullScreenCover(isPresented: Binding(
+            get: { pendingEditorUIImage != nil },
+            set: { if !$0 { pendingEditorUIImage = nil } }
+        )) {
+            if let imgToEdit = pendingEditorUIImage {
+                PreSendPhotoEditorSheet(
+                    originalImage: imgToEdit,
+                    initialCaption: draftText
+                ) { editedData, mime, editedCaption, viewOnce, hd in
+                    pendingEditorUIImage = nil
+                    let replyId = replyTarget?.id
+                    let silentNow = sendSilently
+                    draftText = ""
+                    replyTarget = nil
+                    sendSilently = false
+                    let ext = mime == "image/png" ? "png" : "jpg"
+                    Task {
+                        await vm.sendPhotoOrVideo(
+                            data: editedData,
+                            fileName: "photo_\(Int(Date().timeIntervalSince1970)).\(ext)",
+                            mimeType: mime,
+                            explicitKind: "image",
+                            caption: editedCaption,
+                            in: conversationId,
+                            replyToId: replyId,
+                            isSilent: silentNow,
+                            isViewOnce: viewOnce,
+                            isHdMedia: hd
+                        )
+                    }
+                }
+            }
+        }
+        #endif
+        .fullScreenCover(isPresented: Binding(
+            get: { viewOnceOpenPayload != nil },
+            set: { if !$0 { viewOnceOpenPayload = nil } }
+        )) {
+            if let vo = viewOnceOpenPayload {
+                ViewOnceSecureViewer(
+                    conversationId: conversationId,
+                    messageId: vo.messageId,
+                    mediaURL: vo.url,
+                    kind: vo.kind
+                )
+                .environmentObject(vm)
+            }
+        }
+        .fileImporter(
+            isPresented: $showingFileImporter,
+            allowedContentTypes: [.item, .pdf, .archive, .audio, .data],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let fileURL = urls.first {
+                let cap = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let repId = replyTarget?.id
+                let silentNow = sendSilently
+                draftText = ""
+                replyTarget = nil
+                sendSilently = false
+                Task {
+                    await vm.sendDocumentFile(
+                        fileURL: fileURL,
+                        caption: cap,
+                        in: conversationId,
+                        replyToId: repId,
+                        isSilent: silentNow
+                    )
+                }
+            }
+        }
+        .onChange(of: stickerCutoutPhotoItem) { _, item in
+            guard let item else { return }
+            Task {
+                #if canImport(UIKit)
+                if let raw = try? await item.loadTransferable(type: Data.self),
+                   let uiImg = UIImage(data: raw),
+                   let png = SubjectCutoutExtractor.isolateSubjectPNG(from: uiImg) {
+                    await vm.createAndSaveCutoutSticker(pngData: png, label: "Sticker", sendToConversationId: conversationId)
+                }
+                #endif
+                stickerCutoutPhotoItem = nil
+            }
+        }
+        .alert("Bloquer \(conversation?.peer?.displayName ?? "ce contact") ?", isPresented: $showingBlockConfirmAlert) {
+            Button("Annuler", role: .cancel) {}
+            Button("Bloquer", role: .destructive) {
+                if let peer = conversation?.peer {
+                    Task { await vm.blockUser(peerUserId: peer.id) }
+                }
+            }
+        } message: {
+            Text("Cette personne ne pourra plus vous envoyer de messages ni vous appeler sur Viple ChatMe.")
+        }
         .fullScreenCover(isPresented: Binding(
             get: { fullScreenImageURL != nil },
             set: { if !$0 { fullScreenImageURL = nil } }
@@ -613,6 +926,10 @@ public struct ChatThreadView: View {
                 }
             } else {
                 #if canImport(UIKit)
+                if activeSchedDate == nil, let editableUIImg = UIImage(data: rawData) {
+                    pendingEditorUIImage = editableUIImg
+                    return
+                }
                 let normalizedData = UIImage(data: rawData)?.jpegData(compressionQuality: 0.88) ?? rawData
                 #else
                 let normalizedData = rawData
@@ -929,9 +1246,124 @@ public struct ChatThreadView: View {
         .background(ChatMePalette.cardBackground(for: colorScheme).opacity(0.95))
     }
 
+    private var activeGroupCallJoinBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: conversation?.activeGroupCallIsVideo == true ? "video.fill" : "phone.badge.waveform.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+            Text(conversation?.activeGroupCallIsVideo == true ? "Appel vidéo de groupe en cours" : "Appel vocal de groupe en cours")
+                .font(.system(size: 12.5, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+            Spacer()
+            Button {
+                Task {
+                    await vm.startOrJoinGroupCall(
+                        conversationId: conversationId,
+                        isVideo: conversation?.activeGroupCallIsVideo == true
+                    )
+                }
+            } label: {
+                Text("Rejoindre")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white))
+                    .foregroundStyle(ChatMePalette.onlineGreen)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(ChatMePalette.onlineGreen)
+    }
+
+    private func topicsHorizontalBar(_ topics: [ChatMeTopic]) -> some View {
+        let currentTopicId = vm.activeTopicIdByConversation[conversationId]
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button {
+                    Task { await vm.selectTopic(nil, in: conversationId) }
+                } label: {
+                    Text("# Général")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(currentTopicId == nil ? activeTheme.primaryColor : ChatMePalette.subtleFill(for: colorScheme)))
+                        .foregroundStyle(currentTopicId == nil ? .white : ChatMePalette.primaryText(for: colorScheme))
+                }
+                .buttonStyle(.plain)
+
+                ForEach(topics) { topic in
+                    let isSel = currentTopicId == topic.id
+                    Button {
+                        Task { await vm.selectTopic(isSel ? nil : topic.id, in: conversationId) }
+                    } label: {
+                        Text("\(topic.emoji) \(topic.title)")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(isSel ? Color(chatMeHex: topic.colorHex) : ChatMePalette.subtleFill(for: colorScheme)))
+                            .foregroundStyle(isSel ? .white : ChatMePalette.primaryText(for: colorScheme))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    showingTopicCreator = true
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .foregroundStyle(activeTheme.primaryColor)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+        }
+        .background(ChatMePalette.cardBackground(for: colorScheme).opacity(0.94))
+    }
+
     private var stickerQuickTray: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
+                PhotosPicker(selection: $stickerCutoutPhotoItem, matching: .images) {
+                    VStack(spacing: 3) {
+                        Image(systemName: "sparkles.square.filled.on.square")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(activeTheme.primaryColor)
+                        Text("Détourer")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(activeTheme.primaryColor)
+                    }
+                    .frame(width: 54, height: 50)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(activeTheme.primaryColor.opacity(0.13)))
+                }
+
+                ForEach(vm.customStickers) { cst in
+                    if let url = ChatMeAPIClient.shared.resolveMediaURL(cst.mediaUrl) {
+                        Button {
+                            let silentNow = sendSilently
+                            sendSilently = false
+                            showingStickerTray = false
+                            Task { await vm.sendCustomSticker(mediaUrl: cst.mediaUrl, in: conversationId, isSilent: silentNow) }
+                        } label: {
+                            AsyncImage(url: url) { phase in
+                                if case .success(let img) = phase {
+                                    img.resizable().scaledToFit()
+                                } else {
+                                    ProgressView()
+                                }
+                            }
+                            .frame(width: 48, height: 48)
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                Task { await vm.deleteCustomSticker(cst.id) }
+                            } label: {
+                                Label("Supprimer ce sticker", systemImage: "trash.fill")
+                            }
+                        }
+                    }
+                }
+
                 ForEach(quickStickers, id: \.self) { st in
                     Button {
                         let silentNow = sendSilently
@@ -955,6 +1387,12 @@ public struct ChatThreadView: View {
 
     private var composerContainer: some View {
         VStack(spacing: 0) {
+            if draftText.hasPrefix("/") && conversation?.isReadOnly != true {
+                SlashCommandAutocompleteBar(input: draftText) { chosenCmd in
+                    draftText = chosenCmd
+                }
+            }
+
             if let rep = replyTarget {
                 HStack(spacing: 10) {
                     Rectangle()
@@ -1215,6 +1653,38 @@ public struct ChatThreadView: View {
                 Divider()
 
                 Button {
+                    showingFileImporter = true
+                } label: {
+                    Label("Envoyer un fichier (PDF, ZIP… jusqu'à 2 Go)", systemImage: "doc.badge.plus")
+                }
+
+                Button {
+                    showingVideoNoteRecorder = true
+                } label: {
+                    Label("Enregistrer une vidéo-bulle ronde", systemImage: "video.circle.fill")
+                }
+
+                Button {
+                    showingEventComposer = true
+                } label: {
+                    Label("Créer un événement (RSVP)", systemImage: "calendar.badge.plus")
+                }
+
+                Button {
+                    showingMusicShareSheet = true
+                } label: {
+                    Label("Musique & écoute synchronisée", systemImage: "music.quarternote.3")
+                }
+
+                Button {
+                    showingMiniGameLauncher = true
+                } label: {
+                    Label("Lancer un mini-jeu dans le chat", systemImage: "gamecontroller.fill")
+                }
+
+                Divider()
+
+                Button {
                     showingGifPicker = true
                 } label: {
                     Label("Envoyer un GIF animé", systemImage: "sparkles.tv.fill")
@@ -1301,6 +1771,54 @@ public struct ChatThreadView: View {
                         }
                     }
 
+                if editingTarget == nil && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Menu {
+                        Section("Aide à la rédaction IA") {
+                            Button {
+                                Task {
+                                    if let out = await vm.rewriteDraftWithAI(text: draftText, mode: "fix") {
+                                        draftText = out
+                                    }
+                                }
+                            } label: {
+                                Label("Corriger & améliorer", systemImage: "wand.and.stars")
+                            }
+                            Button {
+                                Task {
+                                    if let out = await vm.rewriteDraftWithAI(text: draftText, mode: "shorter") {
+                                        draftText = out
+                                    }
+                                }
+                            } label: {
+                                Label("Raccourcir", systemImage: "arrow.down.right.and.arrow.up.left")
+                            }
+                            Button {
+                                Task {
+                                    if let out = await vm.rewriteDraftWithAI(text: draftText, mode: "professional") {
+                                        draftText = out
+                                    }
+                                }
+                            } label: {
+                                Label("Rendre professionnel", systemImage: "briefcase.fill")
+                            }
+                            Button {
+                                Task {
+                                    if let out = await vm.rewriteDraftWithAI(text: draftText, mode: "friendly") {
+                                        draftText = out
+                                    }
+                                }
+                            } label: {
+                                Label("Ton chaleureux", systemImage: "face.smiling.fill")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(ChatMePalette.violetPulse)
+                            .padding(.bottom, 7)
+                    }
+                }
+
                 if editingTarget == nil {
                     Button {
                         ChatMeHaptics.light()
@@ -1361,6 +1879,11 @@ public struct ChatThreadView: View {
                             Label("Envoyer en silence (sans notification)", systemImage: "bell.slash.fill")
                         }
                         Button {
+                            showingSendEffectPicker = true
+                        } label: {
+                            Label("Envoyer avec un effet…", systemImage: "party.popper.fill")
+                        }
+                        Button {
                             showingSchedulePickerSheet = true
                         } label: {
                             Label("Envoyer plus tard…", systemImage: "calendar.badge.clock")
@@ -1378,6 +1901,16 @@ public struct ChatThreadView: View {
                     Text(quickEm)
                         .font(.system(size: 21))
                         .frame(width: 34, height: 38)
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showingVideoNoteRecorder = true
+                } label: {
+                    Image(systemName: "video.circle.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(activeTheme.primaryColor)
+                        .frame(width: 32, height: 38)
                 }
                 .buttonStyle(.plain)
 
@@ -1403,7 +1936,7 @@ public struct ChatThreadView: View {
         .padding(.vertical, 9)
     }
 
-    private func submitTextOrEdit(forceImmediate: Bool = false, forceSilent: Bool = false) {
+    private func submitTextOrEdit(forceImmediate: Bool = false, forceSilent: Bool = false, explicitEffect: String = "") {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let silentFlag = forceSilent || sendSilently
@@ -1443,7 +1976,16 @@ public struct ChatThreadView: View {
             pendingScheduleDate = nil
             sendSilently = false
             vm.clearDraft(for: conversationId)
-            Task { await vm.sendText(text, in: conversationId, replyToId: replyId, usePrivateRte: usePrte, isSilent: silentFlag) }
+            Task {
+                await vm.sendText(
+                    text,
+                    in: conversationId,
+                    replyToId: replyId,
+                    usePrivateRte: usePrte,
+                    isSilent: silentFlag,
+                    sendEffect: explicitEffect
+                )
+            }
         }
     }
 }
@@ -1455,6 +1997,7 @@ private struct MessageBubbleRow: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let message: ChatMeMessage
+    let myUserId: Int
     let isMine: Bool
     let isGroup: Bool
     let isReadOnlyChat: Bool
@@ -1467,6 +2010,13 @@ private struct MessageBubbleRow: View {
     let inlineTranslation: ChatMeInlineTranslation?
     let isTranslating: Bool
     let onReply: () -> Void
+    let onOpenThread: () -> Void
+    let onOpenViewOnce: () -> Void
+    let onOpenDocument: (URL, String) -> Void
+    let onCreateCutoutStickerFromImage: (URL) -> Void
+    let onEventRsvp: (String) -> Void
+    let onGameMove: (Int) -> Void
+    let onToggleTask: () -> Void
     let onRemind: () -> Void
     let onRestoreOtpMail: (String) -> Void
     let onOpenDeliveryUrl: (String) -> Void
@@ -1487,6 +2037,7 @@ private struct MessageBubbleRow: View {
     @State private var swipeOffset: CGFloat = 0
     @State private var showHorizontalReactionsBar: Bool = false
     @State private var isTranscriptExpanded: Bool = true
+    @State private var isInvisibleInkRevealed: Bool = false
 
     private var resolvedCornerRadius: CGFloat {
         switch bubbleStyle {
@@ -1674,6 +2225,15 @@ private struct MessageBubbleRow: View {
                                             Label("Réagir avec un emoji", systemImage: "face.smiling")
                                         }
                                         Button { onReply() } label: { Label("Répondre", systemImage: "arrowshape.turn.up.left.fill") }
+                                        Button { onOpenThread() } label: { Label("Ouvrir un fil de réponses (Thread)…", systemImage: "bubble.left.and.text.bubble.right.fill") }
+                                    }
+                                    if message.kind == "image", !message.isViewOnce,
+                                       let url = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) {
+                                        Button {
+                                            onCreateCutoutStickerFromImage(url)
+                                        } label: {
+                                            Label("Créer un sticker détouré", systemImage: "sparkles.square.filled.on.square")
+                                        }
                                     }
                                     if !message.otpCode.isEmpty {
                                         Button {
@@ -1736,6 +2296,23 @@ private struct MessageBubbleRow: View {
                         reactionsCapsules
                     }
 
+                    if message.threadRepliesCount > 0 && !message.deletedForEveryone {
+                        Button {
+                            onOpenThread()
+                        } label: {
+                            Label(
+                                "\(message.threadRepliesCount) réponse\(message.threadRepliesCount > 1 ? "s" : "") dans le fil",
+                                systemImage: "arrow.turn.down.right"
+                            )
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(theme.primaryColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(theme.primaryColor.opacity(0.13)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     metadataFooter
                 }
                 .offset(x: swipeOffset)
@@ -1782,6 +2359,49 @@ private struct MessageBubbleRow: View {
             Text(message.body)
                 .font(.system(size: 56))
                 .padding(4)
+        } else if message.kind == "custom_sticker" && !message.deletedForEveryone {
+            if let url = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) {
+                AsyncImage(url: url) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable().scaledToFit()
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(width: 148, height: 148)
+            }
+        } else if message.kind == "video_note" && !message.deletedForEveryone {
+            if let url = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) {
+                VideoNoteCircularBubbleView(url: url, durationSeconds: message.durationSeconds)
+            }
+        } else if message.isViewOnce && !message.deletedForEveryone {
+            Button {
+                if !message.isViewOnceConsumed {
+                    onOpenViewOnce()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: message.isViewOnceConsumed ? "circle.dashed" : "1.circle.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(message.isViewOnceConsumed ? .secondary : ChatMePalette.aquaMint)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(message.isViewOnceConsumed ? "Média à vue unique ouvert" : (message.kind == "video" ? "Vidéo à vue unique" : "Photo à vue unique"))
+                            .font(.system(size: 14.5, weight: .bold))
+                        Text(message.isViewOnceConsumed ? "Ce contenu s'est autodétruit." : "Toucher pour consulter une seule fois")
+                            .font(.system(size: 11.5))
+                            .opacity(0.8)
+                    }
+                }
+                .foregroundStyle(isMine ? .white : ChatMePalette.primaryText(for: colorScheme))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(
+                    RoundedRectangle(cornerRadius: resolvedCornerRadius, style: .continuous)
+                        .fill(isMine ? AnyShapeStyle(theme.bubbleGradient) : AnyShapeStyle(ChatMePalette.incomingBubble(for: colorScheme)))
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(message.isViewOnceConsumed)
         } else {
             VStack(alignment: .leading, spacing: 7) {
                 if !message.forwardedFromName.isEmpty && !message.deletedForEveryone {
@@ -1907,10 +2527,119 @@ private struct MessageBubbleRow: View {
                 case "delivery":
                     deliveryBubbleContent
 
+                case "file":
+                    fileDocumentBubbleContent
+
+                case "event":
+                    if let ev = message.eventPayload {
+                        EventBubbleCardView(event: ev, myUserId: myUserId, isMine: isMine, onRSVP: onEventRsvp)
+                    } else {
+                        Text(message.body).font(.system(size: resolvedFontSize))
+                    }
+
+                case "game":
+                    if let gm = message.gamePayload {
+                        MiniGameBubbleCardView(game: gm, myUserId: myUserId, isMine: isMine, onMove: onGameMove)
+                    } else {
+                        Text(message.body).font(.system(size: resolvedFontSize))
+                    }
+
+                case "music":
+                    if let mus = message.musicPayload {
+                        MusicTrackBubbleCardView(music: mus, isMine: isMine)
+                    } else {
+                        Text(message.body).font(.system(size: resolvedFontSize))
+                    }
+
+                case "task":
+                    Button {
+                        onToggleTask()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: message.taskPayload?.done == true ? "checkmark.square.fill" : "square")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(message.taskPayload?.done == true ? ChatMePalette.onlineGreen : (isMine ? .white : theme.primaryColor))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(message.body)
+                                    .font(.system(size: 15, weight: .bold))
+                                    .strikethrough(message.taskPayload?.done == true)
+                                if let by = message.taskPayload?.completedBy, !by.isEmpty {
+                                    Text("Terminée par \(by)")
+                                        .font(.system(size: 11))
+                                        .opacity(0.82)
+                                } else {
+                                    Text("Toucher pour cocher")
+                                        .font(.system(size: 11))
+                                        .opacity(0.75)
+                                }
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                case "book":
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 10) {
+                            if let b = message.bookPayload, !b.coverUrl.isEmpty, let cURL = URL(string: b.coverUrl) {
+                                AsyncImage(url: cURL) { phase in
+                                    if case .success(let img) = phase {
+                                        img.resizable().scaledToFill()
+                                    } else {
+                                        Color.black.opacity(0.2)
+                                    }
+                                }
+                                .frame(width: 42, height: 60)
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("LIVRIA STORE")
+                                    .font(.system(size: 10, weight: .black, design: .rounded))
+                                    .opacity(0.8)
+                                Text(message.bookPayload?.title ?? message.body)
+                                    .font(.system(size: 14.5, weight: .bold))
+                                if let aut = message.bookPayload?.author, !aut.isEmpty {
+                                    Text(aut).font(.system(size: 12)).opacity(0.85)
+                                }
+                            }
+                        }
+                        if let u = message.bookPayload?.url, !u.isEmpty {
+                            Button {
+                                onOpenDeliveryUrl(u)
+                            } label: {
+                                Label("Voir sur Livria Store", systemImage: "book.fill")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule().fill(Color.black.opacity(0.18)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
                 default:
-                    Text(message.body)
-                        .font(.system(size: resolvedFontSize))
-                        .fixedSize(horizontal: false, vertical: true)
+                    if message.sendEffect == "invisible_ink" && !isInvisibleInkRevealed {
+                        ZStack {
+                            Text(message.body)
+                                .font(.system(size: resolvedFontSize))
+                                .blur(radius: 10)
+                            Label("Encre invisible · toucher pour révéler", systemImage: "sparkles")
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(Color.black.opacity(0.45)))
+                                .foregroundStyle(.white)
+                        }
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.35)) {
+                                isInvisibleInkRevealed = true
+                            }
+                            ChatMeHaptics.light()
+                        }
+                    } else {
+                        Text(message.body)
+                            .font(.system(size: resolvedFontSize, weight: message.sendEffect == "slam" ? .heavy : .regular))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 if isTranslating && !message.deletedForEveryone {
@@ -1978,6 +2707,42 @@ private struct MessageBubbleRow: View {
                     )
             )
         }
+    }
+
+    private var fileDocumentBubbleContent: some View {
+        let fName = message.mediaName.isEmpty ? "Document partagé" : message.mediaName
+        let sizeStr = ByteCountFormatter.string(fromByteCount: max(0, message.mediaSize), countStyle: .file)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if let url = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) {
+                    onOpenDocument(url, fName)
+                }
+            } label: {
+                HStack(spacing: 11) {
+                    Image(systemName: fName.lowercased().hasSuffix(".pdf") ? "doc.richtext.fill" : "doc.zipper")
+                        .font(.system(size: 24, weight: .bold))
+                        .frame(width: 44, height: 44)
+                        .background(RoundedRectangle(cornerRadius: 11).fill(Color.black.opacity(0.18)))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(fName)
+                            .font(.system(size: 14.5, weight: .bold))
+                            .lineLimit(2)
+                        Text("\(sizeStr) · Toucher pour ouvrir")
+                            .font(.system(size: 11.5))
+                            .opacity(0.82)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+
+            if !message.body.isEmpty {
+                Text(message.body)
+                    .font(.system(size: 14))
+            }
+        }
+        .frame(minWidth: 220, alignment: .leading)
     }
 
     private var otpBubbleContent: some View {
@@ -2412,6 +3177,14 @@ private struct MessageBubbleRow: View {
                 Image(systemName: "hourglass")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(ChatMePalette.violetPulse)
+            }
+            if message.isHdMedia {
+                Text("HD")
+                    .font(.system(size: 8.5, weight: .black, design: .rounded))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.2)))
+                    .foregroundStyle(ChatMePalette.electricBlue)
             }
             if !message.editedAtUtc.isEmpty && !message.deletedForEveryone {
                 Text("Modifié ·")

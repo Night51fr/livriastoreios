@@ -1,5 +1,38 @@
 import WidgetKit
 import SwiftUI
+#if canImport(ActivityKit)
+import ActivityKit
+
+// MARK: - Attributs Partagés Live Activities & Dynamic Island (`ChatMeLiveActivityAttributes` • identique à l'app principale)
+
+public struct ChatMeLiveActivityAttributes: ActivityAttributes, Sendable {
+    public struct ContentState: Codable, Hashable, Sendable {
+        public var subtitle: String
+        public var statusBadge: String
+        public var progress: Double // 0.0 ... 1.0
+        public var updatedAtEpoch: Int
+
+        public init(subtitle: String, statusBadge: String, progress: Double, updatedAtEpoch: Int = Int(Date().timeIntervalSince1970)) {
+            self.subtitle = subtitle
+            self.statusBadge = statusBadge
+            self.progress = progress
+            self.updatedAtEpoch = updatedAtEpoch
+        }
+    }
+
+    public var kind: String // "call" | "delivery" | "location"
+    public var title: String
+    public var conversationId: Int
+    public var accentHex: String
+
+    public init(kind: String, title: String, conversationId: Int, accentHex: String = "#1A66FF") {
+        self.kind = kind
+        self.title = title
+        self.conversationId = conversationId
+        self.accentHex = accentHex
+    }
+}
+#endif
 
 // MARK: - Widget Écran d'Accueil « Contacts Favoris · Viple ChatMe » (`VipleChatMeWidget.swift` • Swift 6 / iOS 18)
 
@@ -380,11 +413,124 @@ public struct VipleChatMeFavoritesWidget: Widget {
     }
 }
 
+#if canImport(ActivityKit)
+public struct ChatMeLiveActivityWidget: Widget {
+    public init() {}
+
+    private func iconName(for kind: String) -> String {
+        switch kind {
+        case "call": return "phone.down.waves.left.and.right"
+        case "delivery": return "shippingbox.fill"
+        default: return "location.fill"
+        }
+    }
+
+    public var body: some WidgetConfiguration {
+        ActivityConfiguration(for: ChatMeLiveActivityAttributes.self) { context in
+            let accent = Color(widgetHex: context.attributes.accentHex)
+            let deepLink = URL(string: "viplechatme://open-chat?conversationId=\(context.attributes.conversationId)")
+                ?? URL(string: "viplechatme://open-chat")!
+
+            Link(destination: deepLink) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            Circle()
+                                .fill(accent.opacity(0.22))
+                                .frame(width: 38, height: 38)
+                            Image(systemName: iconName(for: context.attributes.kind))
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(accent)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(context.attributes.title)
+                                .font(.system(size: 15, weight: .black, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(context.state.subtitle)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.78))
+                                .lineLimit(1)
+                        }
+
+                        Spacer()
+
+                        Text(context.state.statusBadge)
+                            .font(.system(size: 10, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(accent))
+                    }
+
+                    ProgressView(value: min(max(context.state.progress, 0.05), 1.0))
+                        .tint(accent)
+                }
+                .padding(14)
+            }
+            .activityBackgroundTint(Color(widgetHex: "#071126"))
+            .activitySystemActionForegroundColor(.white)
+        } dynamicIsland: { context in
+            let accent = Color(widgetHex: context.attributes.accentHex)
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    HStack(spacing: 6) {
+                        Image(systemName: iconName(for: context.attributes.kind))
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(accent)
+                        Text(context.attributes.title)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(context.state.statusBadge)
+                        .font(.system(size: 10, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(accent))
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(context.state.subtitle)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(1)
+                        ProgressView(value: min(max(context.state.progress, 0.05), 1.0))
+                            .tint(accent)
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: iconName(for: context.attributes.kind))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(accent)
+            } compactTrailing: {
+                Text(context.state.statusBadge)
+                    .font(.system(size: 9.5, weight: .black, design: .rounded))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+            } minimal: {
+                Image(systemName: iconName(for: context.attributes.kind))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(accent)
+            }
+            .widgetURL(URL(string: "viplechatme://open-chat?conversationId=\(context.attributes.conversationId)"))
+            .keylineTint(accent)
+        }
+    }
+}
+#endif
+
 @main
 public struct VipleChatMeWidgetBundle: WidgetBundle {
     public init() {}
 
     public var body: some Widget {
         VipleChatMeFavoritesWidget()
+        #if canImport(ActivityKit)
+        ChatMeLiveActivityWidget()
+        #endif
     }
 }
