@@ -585,8 +585,8 @@ public struct ChatMeChangelogsView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // Version 2026.12.5 (IntuitivUpdate) (build 20)
-                VStack(alignment: .leading, spacing: 14) {
+                // Correctif 2026.12.5 (IntuitivUpdate) (build 21)
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("DERNIÈRE MISE À JOUR")
                             .font(.system(size: 10.5, weight: .black, design: .rounded))
@@ -594,6 +594,36 @@ public struct ChatMeChangelogsView: View {
                             .padding(.vertical, 4)
                             .background(Capsule().fill(ChatMePalette.brandGradient))
                             .foregroundStyle(.white)
+                        Spacer()
+                        Text("3 décembre 2026 · Build 21")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text("2026.12.5 (IntuitivUpdate) (build 21) : Correctif Appels iOS, Partage d'écran & GIFs")
+                        .font(.system(size: 20, weight: .black, design: .rounded))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+
+                    Text("• Correction du son lorsqu'un appel entrant est accepté directement depuis l'interface native iOS (écran verrouillé, bannière CallKit ou hors de l'application) : armement synchrone du moteur audio avant l'activation CallKit, session WebSocket VoIP dédiée et préservation stricte de la route matérielle.\n• Correction du crash au lancement du partage d'écran en appel (isolation ReplayKit hors MainActor sous Swift 6) et diffusion fluide de l'écran partagé.\n• Stabilisation complète du sélecteur de GIFs : décodage sous-échantillonné plafonné en mémoire, limitation de concurrence et purge automatique NSCache.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                        .lineSpacing(3)
+                }
+                .padding(18)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(ChatMePalette.cardBackground(for: colorScheme))
+                )
+
+                // Version 2026.12.5 (IntuitivUpdate) (build 20)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("MISE À JOUR MAJEURE")
+                            .font(.system(size: 10.5, weight: .black, design: .rounded))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                            .foregroundStyle(ChatMePalette.electricBlue)
                         Spacer()
                         Text("3 décembre 2026 · Build 20")
                             .font(.system(size: 12, weight: .semibold))

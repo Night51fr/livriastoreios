@@ -27,34 +27,73 @@ public struct ChatMeMovieFileTransferable: Transferable, Sendable {
 }
 
 #if canImport(UIKit)
+private actor ChatMeGIFDecodeLimiter {
+    static let shared = ChatMeGIFDecodeLimiter()
+    private var activeCount: Int = 0
+    private let maxConcurrent: Int = 3
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func withPermit<T: Sendable>(_ operation: @Sendable () async -> T) async -> T {
+        if activeCount >= maxConcurrent {
+            await withCheckedContinuation { cont in
+                waiters.append(cont)
+            }
+        }
+        activeCount += 1
+        defer {
+            activeCount = max(0, activeCount - 1)
+            if !waiters.isEmpty {
+                let next = waiters.removeFirst()
+                next.resume()
+            }
+        }
+        return await operation()
+    }
+}
+
 @MainActor
 private final class ChatMeAnimatedGIFCache {
     static let shared = ChatMeAnimatedGIFCache()
-    private var cache: [URL: UIImage] = [:]
+    private let cache = NSCache<NSURL, UIImage>()
+    private var memWarningObserver: NSObjectProtocol?
 
-    func image(for url: URL) -> UIImage? {
-        cache[url]
+    private init() {
+        cache.countLimit = 24
+        cache.totalCostLimit = 38 * 1024 * 1024 // Plafond strict de 38 Mo (purge automatique iOS sous pression mémoire)
+        memWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.cache.removeAllObjects()
+            }
+        }
     }
 
-    func store(_ img: UIImage, for url: URL) {
-        if cache.count > 60 {
-            cache.removeAll()
-        }
-        cache[url] = img
+    func image(for url: URL) -> UIImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
+    func store(_ img: UIImage, estimatedCost: Int, for url: URL) {
+        cache.setObject(img, forKey: url as NSURL, cost: max(1024, estimatedCost))
     }
 }
 
 public struct AnimatedGIFView: UIViewRepresentable {
     public let url: URL
+    public var maxPixelDimension: Int = 320
 
-    public init(url: URL) {
+    public init(url: URL, maxPixelDimension: Int = 320) {
         self.url = url
+        self.maxPixelDimension = maxPixelDimension
     }
 
     public final class ContainerView: UIView {
         let imageView = UIImageView()
         let spinner = UIActivityIndicatorView(style: .medium)
         var currentURL: URL?
+        var loadTask: Task<Void, Never>?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -81,6 +120,17 @@ public struct AnimatedGIFView: UIViewRepresentable {
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
+
+        public override func removeFromSuperview() {
+            loadTask?.cancel()
+            loadTask = nil
+            imageView.stopAnimating()
+            super.removeFromSuperview()
+        }
+
+        deinit {
+            loadTask?.cancel()
+        }
     }
 
     public func makeUIView(context: Context) -> ContainerView {
@@ -95,8 +145,17 @@ public struct AnimatedGIFView: UIViewRepresentable {
         }
     }
 
+    public static func dismantleUIView(_ uiView: ContainerView, coordinator: ()) {
+        uiView.loadTask?.cancel()
+        uiView.loadTask = nil
+        uiView.imageView.stopAnimating()
+        uiView.imageView.image = nil
+    }
+
     private func loadGIF(into view: ContainerView) {
+        view.loadTask?.cancel()
         view.currentURL = url
+
         if let cached = ChatMeAnimatedGIFCache.shared.image(for: url) {
             view.spinner.stopAnimating()
             view.imageView.image = cached
@@ -106,59 +165,111 @@ public struct AnimatedGIFView: UIViewRepresentable {
         view.imageView.image = nil
         view.spinner.startAnimating()
         let targetURL = url
+        let maxDim = max(160, maxPixelDimension)
 
-        Task { @MainActor in
+        view.loadTask = Task { @MainActor [weak view] in
             do {
                 let data = try await ChatMeAPIClient.shared.downloadRawData(from: targetURL)
-                let decoded = await Task.detached(priority: .utility) {
-                    Self.decodeAnimatedUIImage(from: data)
-                }.value
-                guard let decoded else {
-                    view.spinner.stopAnimating()
+                guard !Task.isCancelled else { return }
+
+                let decodedPair = await ChatMeGIFDecodeLimiter.shared.withPermit {
+                    await Task.detached(priority: .utility) {
+                        Self.decodeAnimatedUIImage(from: data, maxPixelDimension: maxDim)
+                    }.value
+                }
+
+                guard !Task.isCancelled, let view else { return }
+                guard let (decoded, byteCost) = decodedPair else {
+                    if view.currentURL == targetURL {
+                        view.spinner.stopAnimating()
+                    }
                     return
                 }
-                ChatMeAnimatedGIFCache.shared.store(decoded, for: targetURL)
+                ChatMeAnimatedGIFCache.shared.store(decoded, estimatedCost: byteCost, for: targetURL)
                 if view.currentURL == targetURL {
                     view.spinner.stopAnimating()
                     view.imageView.image = decoded
                 }
             } catch {
-                if view.currentURL == targetURL {
+                if let view, view.currentURL == targetURL {
                     view.spinner.stopAnimating()
                 }
             }
         }
     }
 
-    nonisolated private static func decodeAnimatedUIImage(from data: Data) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-            return UIImage(data: data)
-        }
-        let count = CGImageSourceGetCount(source)
-        guard count > 1 else {
-            return UIImage(data: data)
-        }
-
-        var frames: [UIImage] = []
-        var totalDuration: Double = 0
-
-        for i in 0..<count {
-            guard let cgImg = CGImageSourceCreateImageAtIndex(source, i, nil) else { continue }
-            var frameDelay: Double = 0.09
-            if let props = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as? [CFString: Any],
-               let gifDict = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
-                if let unclamped = gifDict[kCGImagePropertyGIFUnclampedDelayTime] as? Double, unclamped > 0.01 {
-                    frameDelay = unclamped
-                } else if let clamped = gifDict[kCGImagePropertyGIFDelayTime] as? Double, clamped > 0.01 {
-                    frameDelay = clamped
+    nonisolated private static func decodeAnimatedUIImage(from data: Data, maxPixelDimension: Int) -> (UIImage, Int)? {
+        autoreleasepool {
+            let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            guard let source = CGImageSourceCreateWithData(data as CFData, sourceOpts as CFDictionary) else {
+                if let fallback = UIImage(data: data) {
+                    return (fallback, data.count * 2)
                 }
+                return nil
             }
-            totalDuration += frameDelay
-            frames.append(UIImage(cgImage: cgImg))
-        }
 
-        guard !frames.isEmpty else { return UIImage(data: data) }
-        return UIImage.animatedImage(with: frames, duration: max(0.3, totalDuration))
+            let count = CGImageSourceGetCount(source)
+            guard count > 0 else { return nil }
+
+            let thumbOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelDimension
+            ]
+
+            if count == 1 {
+                if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) {
+                    let cost = cg.bytesPerRow * cg.height
+                    return (UIImage(cgImage: cg), cost)
+                }
+                return UIImage(data: data).map { ($0, data.count * 2) }
+            }
+
+            // Sous-échantillonnage régulier plafonné à 42 images pour éliminer tout pic RAM / Jetsam sur les longs GIFs
+            let maxFrames = 42
+            let strideStep = max(1, (count + maxFrames - 1) / maxFrames)
+
+            var frames: [UIImage] = []
+            frames.reserveCapacity(min(count, maxFrames))
+            var totalDuration: Double = 0
+            var totalBytesCost: Int = 0
+
+            var i = 0
+            while i < count {
+                autoreleasepool {
+                    if let cgImg = CGImageSourceCreateThumbnailAtIndex(source, i, thumbOpts as CFDictionary) {
+                        var stepDelay: Double = 0
+                        let endIdx = min(count, i + strideStep)
+                        for sub in i..<endIdx {
+                            var frameDelay: Double = 0.08
+                            if let props = CGImageSourceCopyPropertiesAtIndex(source, sub, nil) as? [CFString: Any],
+                               let gifDict = props[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
+                                if let unclamped = gifDict[kCGImagePropertyGIFUnclampedDelayTime] as? Double, unclamped >= 0.02 {
+                                    frameDelay = unclamped
+                                } else if let clamped = gifDict[kCGImagePropertyGIFDelayTime] as? Double, clamped >= 0.02 {
+                                    frameDelay = clamped
+                                }
+                            }
+                            stepDelay += min(frameDelay, 1.2)
+                        }
+                        totalDuration += stepDelay
+                        totalBytesCost += (cgImg.bytesPerRow * cgImg.height)
+                        frames.append(UIImage(cgImage: cgImg))
+                    }
+                }
+                i += strideStep
+            }
+
+            guard !frames.isEmpty else { return nil }
+            if frames.count == 1 {
+                return (frames[0], totalBytesCost)
+            }
+            guard let anim = UIImage.animatedImage(with: frames, duration: max(0.3, totalDuration)) else {
+                return (frames[0], totalBytesCost)
+            }
+            return (anim, totalBytesCost)
+        }
     }
 }
 #endif
@@ -217,7 +328,17 @@ public struct GifPickerSheet: View {
     }
 
     private var activeGifs: [ChatMeGifItem] {
-        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? vm.trendingGifs : vm.gifSearchResults
+        let raw = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? vm.trendingGifs : vm.gifSearchResults
+        var seen = Set<String>()
+        var unique: [ChatMeGifItem] = []
+        unique.reserveCapacity(raw.count)
+        for item in raw where !item.url.isEmpty {
+            let key = item.id.isEmpty ? item.url : item.id
+            if seen.insert(key).inserted {
+                unique.append(item)
+            }
+        }
+        return unique
     }
 
     private func isCategorySelected(_ cat: String) -> Bool {
@@ -333,8 +454,14 @@ public struct GifPickerSheet: View {
                     pickedGifItem = nil
                 }
             }
+            .onDisappear {
+                searchDebounceTask?.cancel()
+                searchDebounceTask = nil
+            }
             .task {
+                isLoadingGifs = true
                 await vm.loadTrendingGifs()
+                isLoadingGifs = false
             }
         }
         .presentationDetents([.medium, .large])

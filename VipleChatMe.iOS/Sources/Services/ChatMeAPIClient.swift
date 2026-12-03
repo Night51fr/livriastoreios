@@ -215,7 +215,13 @@ public final class ChatMeAPIClient {
             )
             req.setValue("image/gif,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
         }
-        let (data, _) = try await session.data(for: req)
+        let (data, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
+        guard !data.isEmpty, data.count <= 18_000_000 else {
+            throw URLError(.cannotDecodeContentData)
+        }
         return data
     }
 

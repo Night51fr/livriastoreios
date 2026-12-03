@@ -6,6 +6,9 @@ import Combine
 import UIKit
 import CoreImage
 #endif
+#if canImport(ReplayKit)
+@preconcurrency import ReplayKit
+#endif
 
 // MARK: - Moteur d'Appel « Viple Visio » Transparent en Coulisse (`ChatMeVisioCallEngine.swift` • Swift 6)
 
@@ -23,6 +26,7 @@ public final class ChatMeVisioCallEngine: ObservableObject {
     @Published public var isSpeakerOn: Bool = false
     @Published public var isCameraEnabled: Bool = true
     @Published public var useFrontCamera: Bool = true
+    @Published public private(set) var isScreenSharing: Bool = false
 
     #if canImport(UIKit)
     @Published public private(set) var remoteVideoFrame: UIImage? = nil
@@ -30,6 +34,16 @@ public final class ChatMeVisioCallEngine: ObservableObject {
 
     public var onPeerHangup: (@MainActor () -> Void)?
     public var onRemotePeerConfirmedLive: (@MainActor () -> Void)?
+
+    private let voipWebSocketSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.networkServiceType = .voip
+        cfg.shouldUseExtendedBackgroundIdleMode = true
+        cfg.waitsForConnectivity = false
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 0
+        return URLSession(configuration: cfg)
+    }()
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var receiveLoopTask: Task<Void, Never>?
@@ -45,6 +59,9 @@ public final class ChatMeVisioCallEngine: ObservableObject {
 
     #if canImport(UIKit)
     public let cameraCaptureBox = VisioCameraCaptureBox()
+    #endif
+    #if canImport(UIKit) && canImport(ReplayKit)
+    private let screenShareBox = VisioScreenShareBox()
     #endif
     private let audioStreamBox = VisioAudioStreamBox()
 
@@ -151,24 +168,66 @@ public final class ChatMeVisioCallEngine: ObservableObject {
         shouldStayConnected = true
         audioStreamingRequested = true
 
+        // 1. Armer SYNCHRONEMENT les paramètres audio et le WebSocket VoIP AVANT toute suspension async,
+        //    afin que `provider(_:didActivate:)` de CallKit trouve toujours `onCapturedPacket` prêt
+        //    même lorsque l'appel est accepté hors de l'application (écran verrouillé / bannière iOS).
+        let packetHandler: @Sendable (Data?, Float) -> Void = { [weak self] packet, level in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.localAudioLevel = level
+                guard self.shouldStayConnected, self.audioStreamingRequested, !self.isMuted, let packet, let task = self.webSocketTask else { return }
+                try? await task.send(.data(packet))
+            }
+        }
+
+        let syncMicGranted = Self.isMicrophoneAlreadyGrantedSynchronously()
+        self.audioStreamBox.setMuted(self.isMuted)
+        self.audioStreamBox.prepareParameters(
+            speakerphoneOn: self.isSpeakerOn,
+            captureMic: syncMicGranted,
+            onCapturedPacket: packetHandler
+        )
+
         if webSocketTask == nil {
             openRelayWebSocket()
         } else {
             sendMediaStateJSON()
         }
 
+        if !ChatMeCallKitManager.hasActiveManagedCall || ChatMeCallKitManager.isAudioSessionCurrentlyActive {
+            self.audioStreamBox.startPreparedPipeline(allowDirectSessionActivation: !ChatMeCallKitManager.hasActiveManagedCall)
+        } else {
+            self.callKitWatchdogTask?.cancel()
+            self.callKitWatchdogTask = Task { @MainActor [weak self] in
+                for waitNs in [950_000_000 as UInt64, 1_900_000_000 as UInt64] {
+                    try? await Task.sleep(nanoseconds: waitNs)
+                    guard !Task.isCancelled, let self, self.shouldStayConnected, self.audioStreamingRequested else { return }
+                    if self.audioStreamBox.isEngineActivelyRunning { return }
+                    if ChatMeCallKitManager.isAudioSessionCurrentlyActive || !ChatMeCallKitManager.hasActiveManagedCall {
+                        self.audioStreamBox.startPreparedPipeline(allowDirectSessionActivation: !ChatMeCallKitManager.hasActiveManagedCall)
+                    }
+                }
+            }
+        }
+
+        // 2. Permissions asynchrones éventuelles & démarrage caméra uniquement si l'app est au premier plan (.active)
         connectFlowTask?.cancel()
         connectFlowTask = Task { @MainActor [weak self] in
             guard let self, self.shouldStayConnected, self.activeRoomCode == room else { return }
 
-            let micGranted = await Self.requestMicrophonePermissionIfNeeded()
-            let camGranted: Bool
             #if canImport(UIKit)
-            camGranted = self.isVideoActive ? await Self.requestCameraPermissionIfNeeded() : false
+            let appIsActive = (UIApplication.shared.applicationState == .active)
             #else
-            camGranted = false
+            let appIsActive = true
             #endif
-            guard !Task.isCancelled, self.shouldStayConnected, self.activeRoomCode == room else { return }
+
+            if !syncMicGranted && appIsActive {
+                let newlyGranted = await Self.requestMicrophonePermissionIfNeeded()
+                guard !Task.isCancelled, self.shouldStayConnected, self.activeRoomCode == room else { return }
+                if newlyGranted {
+                    self.audioStreamBox.updateMicCapturePermission(true)
+                }
+            }
 
             if self.webSocketTask == nil {
                 self.openRelayWebSocket()
@@ -177,49 +236,76 @@ public final class ChatMeVisioCallEngine: ObservableObject {
             #if canImport(UIKit)
             self.cameraCaptureBox.onCapturedJPEGFrame = { [weak self] jpegData in
                 Task { @MainActor [weak self] in
-                    guard let self, self.shouldStayConnected, self.audioStreamingRequested, self.isVideoActive, let task = self.webSocketTask else { return }
+                    guard let self,
+                          self.shouldStayConnected,
+                          self.audioStreamingRequested,
+                          self.isVideoActive,
+                          !self.isScreenSharing,
+                          let task = self.webSocketTask else { return }
                     var packet = Data(capacity: 1 + jpegData.count)
                     packet.append(0x02)
                     packet.append(jpegData)
                     try? await task.send(.data(packet))
                 }
             }
-            if self.isVideoActive && camGranted {
-                self.cameraCaptureBox.start(front: self.useFrontCamera)
-            }
-            #endif
-
-            self.audioStreamBox.setMuted(self.isMuted)
-            let packetHandler: @Sendable (Data?, Float) -> Void = { [weak self] packet, level in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.localAudioLevel = level
-                    guard self.shouldStayConnected, self.audioStreamingRequested, !self.isMuted, let packet, let task = self.webSocketTask else { return }
-                    try? await task.send(.data(packet))
+            if self.isVideoActive && appIsActive {
+                let camGranted = await Self.requestCameraPermissionIfNeeded()
+                guard !Task.isCancelled, self.shouldStayConnected, self.activeRoomCode == room else { return }
+                if camGranted && UIApplication.shared.applicationState == .active {
+                    self.cameraCaptureBox.start(front: self.useFrontCamera)
                 }
             }
+            #endif
+        }
+    }
 
-            self.audioStreamBox.prepareParameters(
-                speakerphoneOn: self.isSpeakerOn,
-                captureMic: micGranted,
-                onCapturedPacket: packetHandler
-            )
+    // MARK: - Partage d'Écran Temps Réel (Sans Crash d'Isolation `@MainActor` Swift 6)
 
-            // Si CallKit gère l'appel mais n'a pas encore appelé provider(_:didActivate:), attendre l'activation système
-            // (avec filet de sécurité à 0.85s si l'appareil n'utilise pas CallKit).
-            if !ChatMeCallKitManager.hasActiveManagedCall || ChatMeCallKitManager.isAudioSessionCurrentlyActive {
-                self.audioStreamBox.startPreparedPipeline(allowDirectSessionActivation: !ChatMeCallKitManager.hasActiveManagedCall)
-            } else {
-                self.callKitWatchdogTask?.cancel()
-                self.callKitWatchdogTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 850_000_000)
-                    guard !Task.isCancelled, let self, self.shouldStayConnected, self.audioStreamingRequested else { return }
-                    if !self.audioStreamBox.isEngineActivelyRunning {
-                        let allowActivate = !ChatMeCallKitManager.isAudioSessionCurrentlyActive
-                        self.audioStreamBox.startPreparedPipeline(allowDirectSessionActivation: allowActivate)
+    public func toggleScreenSharing() {
+        if isScreenSharing {
+            stopScreenSharing()
+        } else {
+            startScreenSharing()
+        }
+    }
+
+    public func startScreenSharing() {
+        #if canImport(UIKit) && canImport(ReplayKit)
+        guard UIApplication.shared.applicationState == .active else { return }
+        screenShareBox.start(
+            onFrameJPEG: { [weak self] jpegData in
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          self.shouldStayConnected,
+                          self.isScreenSharing,
+                          let task = self.webSocketTask else { return }
+                    var packet = Data(capacity: 1 + jpegData.count)
+                    packet.append(0x02)
+                    packet.append(jpegData)
+                    try? await task.send(.data(packet))
+                }
+            },
+            onStateChanged: { [weak self] active, errorMsg in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.isScreenSharing = active
+                    self.sendMediaStateJSON()
+                    if let errorMsg, !errorMsg.isEmpty {
+                        ChatMeViewModel.shared.showToast(errorMsg)
                     }
                 }
             }
+        )
+        #endif
+    }
+
+    public func stopScreenSharing() {
+        #if canImport(UIKit) && canImport(ReplayKit)
+        screenShareBox.stop()
+        #endif
+        if isScreenSharing {
+            isScreenSharing = false
+            sendMediaStateJSON()
         }
     }
 
@@ -249,7 +335,20 @@ public final class ChatMeVisioCallEngine: ObservableObject {
 
     public func reactivateAudioIfConnected() {
         guard shouldStayConnected, audioStreamingRequested else { return }
+        if webSocketTask == nil {
+            openRelayWebSocket()
+        }
         audioStreamBox.ensureRunning(speakerphoneOn: isSpeakerOn)
+        #if canImport(UIKit)
+        if isVideoActive && !isScreenSharing && UIApplication.shared.applicationState == .active {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if await Self.requestCameraPermissionIfNeeded(), self.isVideoActive, !self.isScreenSharing {
+                    self.cameraCaptureBox.start(front: self.useFrontCamera)
+                }
+            }
+        }
+        #endif
     }
 
     public func updateMediaState(muted: Bool, videoEnabled: Bool, frontCamera: Bool) {
@@ -307,6 +406,10 @@ public final class ChatMeVisioCallEngine: ObservableObject {
         peerJoinedRoom = false
         localAudioLevel = 0
         remoteAudioLevel = 0
+        #if canImport(UIKit) && canImport(ReplayKit)
+        screenShareBox.stop()
+        #endif
+        isScreenSharing = false
         #if canImport(UIKit)
         remoteVideoFrame = nil
         cameraCaptureBox.stop()
@@ -334,8 +437,27 @@ public final class ChatMeVisioCallEngine: ObservableObject {
         guard let wsURL = comps.url else { return }
 
         var req = URLRequest(url: wsURL)
+        req.networkServiceType = .voip
         ChatMeAPIClient.shared.applyHeaders(to: &req)
-        let ws = ChatMeAPIClient.shared.session.webSocketTask(with: req)
+
+        #if canImport(UIKit)
+        var bgHandshakeTask: UIBackgroundTaskIdentifier = .invalid
+        bgHandshakeTask = UIApplication.shared.beginBackgroundTask(withName: "ChatMeVisioWSConnect") {
+            if bgHandshakeTask != .invalid {
+                UIApplication.shared.endBackgroundTask(bgHandshakeTask)
+                bgHandshakeTask = .invalid
+            }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            if bgHandshakeTask != .invalid {
+                UIApplication.shared.endBackgroundTask(bgHandshakeTask)
+                bgHandshakeTask = .invalid
+            }
+        }
+        #endif
+
+        let ws = voipWebSocketSession.webSocketTask(with: req)
         self.webSocketTask = ws
         ws.resume()
         self.isRelayConnected = true
@@ -362,7 +484,7 @@ public final class ChatMeVisioCallEngine: ObservableObject {
         let payload: [String: Any] = [
             "type": "media_state",
             "audioMuted": isMuted,
-            "videoEnabled": isVideoActive
+            "videoEnabled": isVideoActive || isScreenSharing
         ]
         if let data = try? JSONSerialization.data(withJSONObject: payload),
            let text = String(data: data, encoding: .utf8) {
@@ -482,6 +604,14 @@ public final class ChatMeVisioCallEngine: ObservableObject {
             if self.shouldStayConnected {
                 self.openRelayWebSocket()
             }
+        }
+    }
+
+    private static func isMicrophoneAlreadyGrantedSynchronously() -> Bool {
+        if #available(iOS 17.0, *) {
+            return AVAudioApplication.shared.recordPermission == .granted
+        } else {
+            return AVAudioSession.sharedInstance().recordPermission == .granted
         }
     }
 
@@ -608,6 +738,17 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
         lock.unlock()
     }
 
+    func updateMicCapturePermission(_ granted: Bool) {
+        lock.lock()
+        let changed = (self.lastCaptureMic != granted)
+        self.lastCaptureMic = granted
+        let shouldRebuild = changed && granted && self.wantsRunning
+        lock.unlock()
+        if shouldRebuild {
+            scheduleEngineRecoveryIfNeeded(attempt: 0)
+        }
+    }
+
     func startPreparedPipeline(allowDirectSessionActivation: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -621,13 +762,14 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
 
             guard shouldRun, let cb else { return }
             if alreadyHealthy {
-                self.applySpeakerRouteOnQueue(speakerOn: spk)
+                self.applySpeakerRouteOnQueue(speakerOn: spk, explicitUserToggle: false)
                 return
             }
             self.rebuildAndStartOnQueue(
                 speakerphoneOn: spk,
                 captureMic: capMic,
                 allowDirectSessionActivation: allowDirectSessionActivation,
+                isCallKitManaged: ChatMeCallKitManager.hasActiveManagedCall,
                 onCapturedPacket: cb
             )
         }
@@ -653,6 +795,7 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
                 speakerphoneOn: spk,
                 captureMic: capMic,
                 allowDirectSessionActivation: false,
+                isCallKitManaged: true,
                 onCapturedPacket: cb
             )
         }
@@ -666,16 +809,26 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
         guard changed else { return }
 
         queue.async { [weak self] in
-            self?.applySpeakerRouteOnQueue(speakerOn: speakerOn)
+            self?.applySpeakerRouteOnQueue(speakerOn: speakerOn, explicitUserToggle: true)
         }
     }
 
-    private func applySpeakerRouteOnQueue(speakerOn: Bool) {
+    private func applySpeakerRouteOnQueue(speakerOn: Bool, explicitUserToggle: Bool) {
         let session = AVAudioSession.sharedInstance()
-        var options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP]
-        if speakerOn { options.insert(.defaultToSpeaker) }
-        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
-        try? session.overrideOutputAudioPort(speakerOn ? .speaker : .none)
+        if !ChatMeCallKitManager.hasActiveManagedCall {
+            var options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP]
+            if speakerOn { options.insert(.defaultToSpeaker) }
+            try? session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+            try? session.overrideOutputAudioPort(speakerOn ? .speaker : .none)
+        } else {
+            // Sous contrôle CallKit (notamment hors de l'app / écran verrouillé), ne JAMAIS rappeler setCategory
+            // après provider(_:didActivate:), et n'appeler overrideOutputAudioPort(.none) que sur action explicite.
+            if speakerOn {
+                try? session.overrideOutputAudioPort(.speaker)
+            } else if explicitUserToggle {
+                try? session.overrideOutputAudioPort(.none)
+            }
+        }
     }
 
     func ensureRunning(speakerphoneOn: Bool) {
@@ -690,12 +843,12 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
             startPreparedPipeline(allowDirectSessionActivation: allowDirect)
         } else {
             queue.async { [weak self] in
-                self?.applySpeakerRouteOnQueue(speakerOn: speakerphoneOn)
+                self?.applySpeakerRouteOnQueue(speakerOn: speakerphoneOn, explicitUserToggle: false)
             }
         }
     }
 
-    private func scheduleEngineRecoveryIfNeeded() {
+    private func scheduleEngineRecoveryIfNeeded(attempt: Int = 0) {
         lock.lock()
         guard wantsRunning else {
             lock.unlock()
@@ -705,7 +858,10 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
         let gen = recoveryGeneration
         lock.unlock()
 
-        queue.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+        let delays: [Double] = [0.16, 0.45, 0.95, 1.85]
+        let delaySec = delays[min(max(0, attempt), delays.count - 1)]
+
+        queue.asyncAfter(deadline: .now() + delaySec) { [weak self] in
             guard let self else { return }
             self.lock.lock()
             guard self.wantsRunning, self.recoveryGeneration == gen else {
@@ -721,11 +877,20 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
 
             guard let cb else { return }
             if !engRunning {
-                let allowDirect = !ChatMeCallKitManager.hasActiveManagedCall && !ChatMeCallKitManager.isAudioSessionCurrentlyActive
+                let isCK = ChatMeCallKitManager.hasActiveManagedCall
+                if isCK && !ChatMeCallKitManager.isAudioSessionCurrentlyActive {
+                    if attempt + 1 < delays.count {
+                        self.scheduleEngineRecoveryIfNeeded(attempt: attempt + 1)
+                    }
+                    return
+                }
+                let allowDirect = !isCK && !ChatMeCallKitManager.isAudioSessionCurrentlyActive
                 self.rebuildAndStartOnQueue(
                     speakerphoneOn: spk,
                     captureMic: capMic,
                     allowDirectSessionActivation: allowDirect,
+                    isCallKitManaged: isCK,
+                    retryAttempt: attempt,
                     onCapturedPacket: cb
                 )
             } else if !plPlaying {
@@ -758,20 +923,31 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
         speakerphoneOn: Bool,
         captureMic: Bool,
         allowDirectSessionActivation: Bool,
+        isCallKitManaged: Bool,
+        retryAttempt: Int = 0,
         onCapturedPacket: @escaping @Sendable (Data?, Float) -> Void
     ) {
         tearDownEngineOnQueue()
 
         let session = AVAudioSession.sharedInstance()
-        var options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP]
-        if speakerphoneOn { options.insert(.defaultToSpeaker) }
-        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
-        try? session.setPreferredSampleRate(48_000)
-        try? session.setPreferredIOBufferDuration(0.02)
-        if allowDirectSessionActivation {
-            try? session.setActive(true, options: [])
+        if !isCallKitManaged {
+            var options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP]
+            if speakerphoneOn { options.insert(.defaultToSpeaker) }
+            try? session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+            try? session.setPreferredSampleRate(48_000)
+            try? session.setPreferredIOBufferDuration(0.02)
+            if allowDirectSessionActivation {
+                try? session.setActive(true, options: [])
+            }
+            try? session.overrideOutputAudioPort(speakerphoneOn ? .speaker : .none)
+        } else {
+            // Lorsque CallKit gère l'appel (y compris depuis l'écran verrouillé / bannière iOS hors de l'app),
+            // AVAudioSession a déjà été configurée dans CXAnswerCallAction/CXStartCallAction et activée par callservicesd.
+            // Ne surtout PAS rappeler setCategory ni overrideOutputAudioPort(.none) en arrière-plan !
+            if speakerphoneOn {
+                try? session.overrideOutputAudioPort(.speaker)
+            }
         }
-        try? session.overrideOutputAudioPort(speakerphoneOn ? .speaker : .none)
 
         let newEngine = AVAudioEngine()
         // Référencer inputNode en premier initialise l'unité matérielle full-duplex VoiceProcessingIO (annulation d'écho + AGC)
@@ -819,11 +995,34 @@ private final class VisioAudioStreamBox: @unchecked Sendable {
             self.pendingPlaybackBuffers = 0
             self.isRunning = true
             lock.unlock()
+
+            // Si le format matériel du micro était transitoirement à 0 Hz pendant la négociation CallKit/Bluetooth,
+            // relancer une passe dès que la route matérielle est stabilisée.
+            if captureMic && !tapInstalled && retryAttempt < 3 {
+                queue.asyncAfter(deadline: .now() + 0.30) { [weak self] in
+                    guard let self else { return }
+                    self.lock.lock()
+                    let stillWants = self.wantsRunning
+                    self.lock.unlock()
+                    if stillWants {
+                        self.rebuildAndStartOnQueue(
+                            speakerphoneOn: speakerphoneOn,
+                            captureMic: true,
+                            allowDirectSessionActivation: false,
+                            isCallKitManaged: isCallKitManaged,
+                            retryAttempt: retryAttempt + 1,
+                            onCapturedPacket: onCapturedPacket
+                        )
+                    }
+                }
+            }
         } catch {
             if tapInstalled {
                 inputNode.removeTap(onBus: 0)
             }
-            scheduleEngineRecoveryIfNeeded()
+            if retryAttempt < 4 {
+                scheduleEngineRecoveryIfNeeded(attempt: retryAttempt + 1)
+            }
         }
     }
 
@@ -1048,9 +1247,16 @@ public final class VisioCameraCaptureBox: NSObject, AVCaptureVideoDataOutputSamp
     }
 
     public func start(front: Bool) {
+        var currentlyNotActive = false
+        if Thread.isMainThread {
+            currentlyNotActive = MainActor.assumeIsolated { UIApplication.shared.applicationState != .active }
+        }
         stateLock.lock()
         desiredRunning = true
         desiredFront = front
+        if currentlyNotActive {
+            isSuspendedInBackground = true
+        }
         let suspended = isSuspendedInBackground
         stateLock.unlock()
         guard !suspended else { return }
@@ -1141,6 +1347,116 @@ public final class VisioCameraCaptureBox: NSObject, AVCaptureVideoDataOutputSamp
         let uiImage = UIImage(cgImage: cgImage)
         if let jpegData = uiImage.jpegData(compressionQuality: 0.46) {
             onCapturedJPEGFrame?(jpegData)
+        }
+    }
+}
+#endif
+
+// MARK: - Capture Partage d'Écran ReplayKit (`nonisolated` • Aucune assertion `@MainActor` Swift 6 sur la file ReplayKit)
+
+#if canImport(UIKit) && canImport(ReplayKit)
+private final class VisioScreenShareBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: true])
+    private var lastFrameSentTime: CFTimeInterval = 0
+    private var isStoppingOrStarting: Bool = false
+
+    nonisolated init() {}
+
+    nonisolated func start(
+        onFrameJPEG: @escaping @Sendable (Data) -> Void,
+        onStateChanged: @escaping @Sendable (Bool, String?) -> Void
+    ) {
+        lock.lock()
+        if isStoppingOrStarting {
+            lock.unlock()
+            return
+        }
+        isStoppingOrStarting = true
+        lock.unlock()
+
+        let recorder = RPScreenRecorder.shared()
+        guard recorder.isAvailable else {
+            lock.lock()
+            isStoppingOrStarting = false
+            lock.unlock()
+            onStateChanged(false, "Le partage d'écran n'est pas disponible actuellement.")
+            return
+        }
+
+        if recorder.isRecording {
+            recorder.stopCapture { [weak self] _ in
+                self?.beginReplayKitCapture(recorder: recorder, onFrameJPEG: onFrameJPEG, onStateChanged: onStateChanged)
+            }
+        } else {
+            beginReplayKitCapture(recorder: recorder, onFrameJPEG: onFrameJPEG, onStateChanged: onStateChanged)
+        }
+    }
+
+    nonisolated private func beginReplayKitCapture(
+        recorder: RPScreenRecorder,
+        onFrameJPEG: @escaping @Sendable (Data) -> Void,
+        onStateChanged: @escaping @Sendable (Bool, String?) -> Void
+    ) {
+        // Désactiver le micro ReplayKit pour ne jamais perturber le flux vocal full-duplex CallKit / VoiceProcessingIO
+        recorder.isMicrophoneEnabled = false
+        recorder.isCameraEnabled = false
+
+        recorder.startCapture(
+            handler: { [weak self] sampleBuffer, sampleType, error in
+                guard error == nil, sampleType == .video, let self else { return }
+                let now = CACurrentMediaTime()
+                self.lock.lock()
+                if now - self.lastFrameSentTime < 0.16 {
+                    self.lock.unlock()
+                    return
+                }
+                self.lastFrameSentTime = now
+                self.lock.unlock()
+
+                autoreleasepool {
+                    guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+                    var ciImg = CIImage(cvPixelBuffer: pixelBuffer)
+                    let extent = ciImg.extent
+                    let maxDim = max(extent.width, extent.height)
+                    if maxDim > 720, maxDim > 0 {
+                        let scale = 720.0 / maxDim
+                        ciImg = ciImg.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                    }
+                    guard let cgImg = self.ciContext.createCGImage(ciImg, from: ciImg.extent) else { return }
+                    if let jpeg = UIImage(cgImage: cgImg).jpegData(compressionQuality: 0.48) {
+                        onFrameJPEG(jpeg)
+                    }
+                }
+            },
+            completionHandler: { [weak self] error in
+                if let self {
+                    self.lock.lock()
+                    self.isStoppingOrStarting = false
+                    self.lock.unlock()
+                }
+                if let error {
+                    onStateChanged(false, error.localizedDescription)
+                } else {
+                    onStateChanged(true, nil)
+                }
+            }
+        )
+    }
+
+    nonisolated func stop() {
+        let recorder = RPScreenRecorder.shared()
+        guard recorder.isRecording else {
+            lock.lock()
+            isStoppingOrStarting = false
+            lock.unlock()
+            return
+        }
+        recorder.stopCapture { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            self.isStoppingOrStarting = false
+            self.lock.unlock()
         }
     }
 }

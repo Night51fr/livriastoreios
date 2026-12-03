@@ -11,6 +11,9 @@ public final class VipleChatMeAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // Touche immédiatement ChatMeViewModel.shared afin que les callbacks CallKit soient enregistrés
+        // avant même le premier push PushKit VoIP sur écran verrouillé.
+        _ = ChatMeViewModel.shared
         ChatMeNotificationManager.shared.configureVoipPushRegistryIfNeeded()
         ChatMeBackgroundScheduler.registerBackgroundRefresh()
         ChatMeBackgroundScheduler.scheduleNextRefresh()
@@ -114,6 +117,7 @@ public struct VipleChatMeApp: App {
                     case .active:
                         if vm.isAuthenticated {
                             ChatMeAPIClient.shared.ensureWebSocketConnected()
+                            ChatMeVisioCallEngine.shared.reactivateAudioIfConnected()
                             Task {
                                 if let openId = vm.activeOpenConversationId {
                                     await vm.pollOpenConversationMessages(for: openId)

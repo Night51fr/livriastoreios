@@ -78,6 +78,7 @@ public final class ChatMeCallKitManager: NSObject {
     private let callController = CXCallController()
     private var uuidByCallId: [String: UUID] = [:]
     private var callIdByUuid: [UUID: String] = [:]
+    private var callRecordsByCallId: [String: ChatMeCallRecord] = [:]
     private var incomingPendingAnswerCallIds: Set<String> = []
     private var callKitRingingCallIds: Set<String> = []
     private var answeredInAppCallIds: Set<String> = []
@@ -176,9 +177,29 @@ public final class ChatMeCallKitManager: NSObject {
             durationSeconds: 0
         )
 
-        if ChatMeViewModel.shared.activeCall == nil || ChatMeViewModel.shared.activeCall?.id == callId {
-            ChatMeViewModel.shared.activeCall = callRecord
-            ChatMeViewModel.shared.startCallStateSyncLoop(for: callId)
+        // Force l'initialisation immédiate de ChatMeViewModel.shared (et de ses callbacks CallKit)
+        // même lorsque l'iPhone est réveillé à froid par PushKit VoIP écran verrouillé sans scène SwiftUI.
+        let vm = ChatMeViewModel.shared
+        callRecordsByCallId[callId] = callRecord
+
+        if vm.activeCall == nil || vm.activeCall?.id == callId {
+            vm.activeCall = callRecord
+            vm.startCallStateSyncLoop(for: callId)
+        }
+
+        // Si le push ne contenait pas encore le code de salon Visio, l'enrichir immédiatement pendant la sonnerie
+        if roomCode.isEmpty {
+            Task { @MainActor [weak self] in
+                if let res: ChatMeStartCallResponse = try? await ChatMeAPIClient.shared.getJSON("/calls/active", queryItems: [
+                    URLQueryItem(name: "callId", value: callId)
+                ]), res.ok, var srvCall = res.call {
+                    if srvCall.peer == nil { srvCall.peer = srvCall.caller }
+                    self?.callRecordsByCallId[callId] = srvCall
+                    if ChatMeViewModel.shared.activeCall?.id == callId {
+                        ChatMeViewModel.shared.activeCall = srvCall
+                    }
+                }
+            }
         }
 
         if let existingUuid = uuidByCallId[callId] {
@@ -230,6 +251,8 @@ public final class ChatMeCallKitManager: NSObject {
     public func reportIncomingCall(_ call: ChatMeCallRecord) {
         let callId = call.id
         guard !callId.isEmpty else { return }
+        _ = ChatMeViewModel.shared
+        callRecordsByCallId[callId] = call
         if uuidByCallId[callId] != nil { return }
 
         let uuid = UUID()
@@ -351,12 +374,22 @@ public final class ChatMeCallKitManager: NSObject {
         }
     }
 
+    public func cachedCallRecord(for callId: String) -> ChatMeCallRecord? {
+        callRecordsByCallId[callId]
+    }
+
+    public func updateCachedCallRecord(_ call: ChatMeCallRecord) {
+        guard !call.id.isEmpty else { return }
+        callRecordsByCallId[call.id] = call
+    }
+
     /// Termine ou annule un appel côté CallKit (arrête immédiatement la sonnerie système).
     public func endCall(callId: String, remoteEnded: Bool = false) {
         ringingMonitorTasks.removeValue(forKey: callId)?.cancel()
         callKitRingingCallIds.remove(callId)
         incomingPendingAnswerCallIds.remove(callId)
         answeredInAppCallIds.remove(callId)
+        callRecordsByCallId.removeValue(forKey: callId)
         guard let uuid = uuidByCallId.removeValue(forKey: callId) else { return }
         callIdByUuid.removeValue(forKey: uuid)
         Self.routingBox.unregister(uuid: uuid)
@@ -380,6 +413,7 @@ public final class ChatMeCallKitManager: NSObject {
         ringingMonitorTasks.removeAll()
         uuidByCallId.removeAll()
         callIdByUuid.removeAll()
+        callRecordsByCallId.removeAll()
         incomingPendingAnswerCallIds.removeAll()
         callKitRingingCallIds.removeAll()
         answeredInAppCallIds.removeAll()
@@ -398,6 +432,16 @@ public final class ChatMeCallKitManager: NSObject {
         if answeredInAppCallIds.remove(callId) != nil {
             return
         }
+        // Restaure immédiatement activeCall depuis le cache CallKit si nécessaire afin d'armer
+        // le pipeline audio et le WebSocket AVANT que CallKit n'invoque provider(_:didActivate:).
+        let vm = ChatMeViewModel.shared
+        if vm.activeCall?.id != callId, let cached = callRecordsByCallId[callId] {
+            vm.activeCall = cached
+        } else if vm.activeCall?.visioRoomCode.isEmpty == true,
+                  let cached = callRecordsByCallId[callId],
+                  !cached.visioRoomCode.isEmpty {
+            vm.activeCall = cached
+        }
         onAnswerCallFromSystem?(callId)
     }
 
@@ -406,6 +450,7 @@ public final class ChatMeCallKitManager: NSObject {
         guard let callId = callIdByUuid.removeValue(forKey: uuid) else { return }
         ringingMonitorTasks.removeValue(forKey: callId)?.cancel()
         uuidByCallId.removeValue(forKey: callId)
+        callRecordsByCallId.removeValue(forKey: callId)
         callKitRingingCallIds.remove(callId)
         answeredInAppCallIds.remove(callId)
         let wasUnansweredIncoming = incomingPendingAnswerCallIds.remove(callId) != nil
@@ -421,8 +466,10 @@ public final class ChatMeCallKitManager: NSObject {
 
 extension ChatMeCallKitManager: CXProviderDelegate {
     nonisolated public func providerDidReset(_ provider: CXProvider) {
-        Task { @MainActor in
-            self.handleReset()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { self.handleReset() }
+        } else {
+            Task { @MainActor in self.handleReset() }
         }
     }
 
@@ -434,18 +481,32 @@ extension ChatMeCallKitManager: CXProviderDelegate {
     nonisolated public func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
         let uuid = action.callUUID
         let isVid = Self.routingBox.isVideo(for: uuid)
+        // 1. Configurer AVAudioSession AVANT action.fulfill() (sans setActive)
         Self.configureAudioSessionForCallKit(defaultToSpeaker: isVid)
-        action.fulfill()
-        Task { @MainActor in
-            self.handleAnswer(uuid: uuid)
+        // 2. Armer de manière SYNCHRONE le moteur Visio + WebSocket sur le MainThread AVANT fulfill()
+        //    pour que provider(_:didActivate:) trouve immédiatement le pipeline audio prêt, même hors de l'application !
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                self.handleAnswer(uuid: uuid)
+            }
+        } else {
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    self.handleAnswer(uuid: uuid)
+                }
+            }
         }
+        // 3. Notifier CallKit : iOS active alors la session audio et appelle provider(_:didActivate:)
+        action.fulfill()
     }
 
     nonisolated public func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         let uuid = action.callUUID
         action.fulfill()
-        Task { @MainActor in
-            self.handleEnd(uuid: uuid)
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { self.handleEnd(uuid: uuid) }
+        } else {
+            Task { @MainActor in self.handleEnd(uuid: uuid) }
         }
     }
 
@@ -453,26 +514,46 @@ extension ChatMeCallKitManager: CXProviderDelegate {
         let uuid = action.callUUID
         let muted = action.isMuted
         action.fulfill()
-        Task { @MainActor in
-            self.handleMute(uuid: uuid, isMuted: muted)
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { self.handleMute(uuid: uuid, isMuted: muted) }
+        } else {
+            Task { @MainActor in self.handleMute(uuid: uuid, isMuted: muted) }
         }
     }
 
     nonisolated public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         Self.routingBox.setAudioSessionActive(true)
-        Task { @MainActor in
-            self.isCallKitAudioActive = true
-            self.onAudioSessionActivated?()
-            ChatMeVisioCallEngine.shared.handleCallKitAudioSessionActivated()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                self.isCallKitAudioActive = true
+                self.onAudioSessionActivated?()
+                ChatMeVisioCallEngine.shared.handleCallKitAudioSessionActivated()
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.isCallKitAudioActive = true
+                    self.onAudioSessionActivated?()
+                    ChatMeVisioCallEngine.shared.handleCallKitAudioSessionActivated()
+                }
+            }
         }
     }
 
     nonisolated public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
         Self.routingBox.setAudioSessionActive(false)
-        Task { @MainActor in
-            self.isCallKitAudioActive = false
-            ChatMeCallTonePlayer.shared.stop()
-            ChatMeVisioCallEngine.shared.handleCallKitAudioSessionDeactivated()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                self.isCallKitAudioActive = false
+                ChatMeCallTonePlayer.shared.stop()
+                ChatMeVisioCallEngine.shared.handleCallKitAudioSessionDeactivated()
+            }
+        } else {
+            Task { @MainActor in
+                self.isCallKitAudioActive = false
+                ChatMeCallTonePlayer.shared.stop()
+                ChatMeVisioCallEngine.shared.handleCallKitAudioSessionDeactivated()
+            }
         }
     }
 }

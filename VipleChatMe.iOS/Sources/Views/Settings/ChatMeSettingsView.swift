@@ -449,7 +449,7 @@ public struct ChatMeSettingsView: View {
                                 }
                             }
                         } footer: {
-                            Text("Viple ChatMe pour iOS · 2026.12.5 (IntuitivUpdate) (build 20)")
+                            Text("Viple ChatMe pour iOS · 2026.12.5 (IntuitivUpdate) (build 21)")
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding(.top, 8)
                         }

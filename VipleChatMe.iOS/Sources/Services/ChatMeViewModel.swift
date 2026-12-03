@@ -194,10 +194,10 @@ public final class ChatMeViewModel: ObservableObject {
         }
         ChatMeCallKitManager.shared.onAnswerCallFromSystem = { [weak self] callId in
             guard let self else { return }
-            Task { @MainActor in
-                if self.activeCall?.id == callId {
-                    await self.answerIncomingCall(fromCallKit: true)
-                } else {
+            if self.activeCall?.id == callId || ChatMeCallKitManager.shared.cachedCallRecord(for: callId) != nil {
+                self.answerIncomingCallSynchronouslyFromCallKit(callId: callId)
+            } else {
+                Task { @MainActor in
                     await self.checkAndPresentActiveCall(callId: callId, autoAnswer: true)
                 }
             }
@@ -2315,6 +2315,42 @@ public final class ChatMeViewModel: ObservableObject {
         ChatMeVisioCallEngine.shared.connectIfNeeded(for: call)
     }
 
+    /// Exécuté de manière SYNCHRONE depuis `provider(_:perform: CXAnswerCallAction)` AVANT `action.fulfill()`,
+    /// garantissant que le pipeline audio et le relais WebSocket `/ws/visio` sont armés avant `provider(_:didActivate:)`,
+    /// y compris lorsque l'utilisateur décroche depuis l'écran verrouillé ou la bannière iOS hors de l'application.
+    public func answerIncomingCallSynchronouslyFromCallKit(callId: String) {
+        if activeCall?.id != callId, let cached = ChatMeCallKitManager.shared.cachedCallRecord(for: callId) {
+            self.activeCall = cached
+        }
+        guard var call = activeCall, call.id == callId else {
+            Task { @MainActor in
+                await self.checkAndPresentActiveCall(callId: callId, autoAnswer: true)
+            }
+            return
+        }
+
+        let alreadyConnected = (call.status == "connected")
+        ChatMeCallTonePlayer.shared.stop()
+
+        call.status = "connected"
+        self.activeCall = call
+        ChatMeCallKitManager.shared.updateCachedCallRecord(call)
+
+        if !alreadyConnected {
+            startCallTimer()
+        }
+
+        ChatMeVisioCallEngine.shared.connectIfNeeded(
+            for: call,
+            muted: callKitMutedState,
+            speakerOn: call.isVideo,
+            videoEnabled: call.isVideo,
+            frontCamera: true
+        )
+        startCallStateSyncLoop(for: callId)
+        confirmAnswerWithServerInBackground(callId: callId)
+    }
+
     public func answerIncomingCall(fromCallKit: Bool = false) async {
         guard var call = activeCall else { return }
         let callId = call.id
@@ -2327,6 +2363,7 @@ public final class ChatMeViewModel: ObservableObject {
 
         call.status = "connected"
         self.activeCall = call
+        ChatMeCallKitManager.shared.updateCachedCallRecord(call)
         if !alreadyConnected {
             startCallTimer()
         }
@@ -2340,8 +2377,11 @@ public final class ChatMeViewModel: ObservableObject {
             frontCamera: true
         )
         startCallStateSyncLoop(for: callId)
+        confirmAnswerWithServerInBackground(callId: callId)
+    }
 
-        // Confirme l'état 'answer' au serveur avec tentatives automatiques protégées par tâche d'arrière-plan iOS
+    private func confirmAnswerWithServerInBackground(callId: String) {
+        // Confirme l'état 'answer' au serveur (et récupère visioRoomCode s'il manquait) protégé par tâche d'arrière-plan iOS
         Task { @MainActor [weak self] in
             guard let self else { return }
             #if canImport(UIKit)
@@ -2359,6 +2399,24 @@ public final class ChatMeViewModel: ObservableObject {
                 }
             }
             #endif
+
+            if self.activeCall?.id == callId, self.activeCall?.visioRoomCode.isEmpty == true {
+                if let res: ChatMeStartCallResponse = try? await self.api.getJSON("/calls/active", queryItems: [
+                    URLQueryItem(name: "callId", value: callId)
+                ]), res.ok, var srvCall = res.call {
+                    srvCall.status = "connected"
+                    if srvCall.peer == nil { srvCall.peer = srvCall.caller }
+                    self.activeCall = srvCall
+                    ChatMeCallKitManager.shared.updateCachedCallRecord(srvCall)
+                    ChatMeVisioCallEngine.shared.connectIfNeeded(
+                        for: srvCall,
+                        muted: self.callKitMutedState,
+                        speakerOn: srvCall.isVideo,
+                        videoEnabled: srvCall.isVideo,
+                        frontCamera: true
+                    )
+                }
+            }
 
             struct CallStateAck: Decodable {
                 let ok: Bool
@@ -2493,12 +2551,27 @@ public final class ChatMeViewModel: ObservableObject {
             serverCall.peer = serverCall.isOutgoing ? serverCall.callee : serverCall.caller
         }
 
-        if activeCall?.id == serverCall.id {
+        if var cur = activeCall, cur.id == serverCall.id {
+            var didEnrichRoom = false
+            if cur.visioRoomCode.isEmpty && !serverCall.visioRoomCode.isEmpty {
+                cur.visioRoomCode = serverCall.visioRoomCode
+                cur.visioRelayWsUrl = serverCall.visioRelayWsUrl
+                didEnrichRoom = true
+            }
+            if cur.peer == nil, let p = serverCall.peer {
+                cur.peer = p
+            }
+            self.activeCall = cur
+            ChatMeCallKitManager.shared.updateCachedCallRecord(cur)
+
             if serverCall.status == "connected" {
                 promoteActiveCallToConnected()
+            } else if cur.status == "connected" && didEnrichRoom {
+                ChatMeVisioCallEngine.shared.connectIfNeeded(for: cur)
             }
         } else {
             self.activeCall = serverCall
+            ChatMeCallKitManager.shared.updateCachedCallRecord(serverCall)
             self.callKitMutedState = false
             if serverCall.status == "connected" {
                 startCallTimer()

@@ -213,7 +213,6 @@ public struct ActiveCallFullScreenView: View {
     @ObservedObject private var visioEngine = ChatMeVisioCallEngine.shared
 
     public let call: ChatMeCallRecord
-    @State private var isSharingScreen: Bool = false
 
     public init(call: ChatMeCallRecord) {
         self.call = call
@@ -245,18 +244,18 @@ public struct ActiveCallFullScreenView: View {
             .ignoresSafeArea()
 
             #if canImport(UIKit)
-            if currentCall.isVideo {
-                if let remoteImg = visioEngine.remoteVideoFrame {
-                    Image(uiImage: remoteImg)
-                        .resizable()
-                        .scaledToFill()
-                        .ignoresSafeArea()
-                        .overlay(Color.black.opacity(0.12))
-                } else if visioEngine.isCameraEnabled && currentCall.status != "connected" {
-                    VisioLocalCameraPreviewRepresentable(session: visioEngine.cameraCaptureBox.session)
-                        .ignoresSafeArea()
-                        .overlay(Color.black.opacity(0.32))
-                }
+            if let remoteImg = visioEngine.remoteVideoFrame {
+                Image(uiImage: remoteImg)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+                    .ignoresSafeArea()
+                    .overlay(Color.black.opacity(0.10))
+            } else if currentCall.isVideo && visioEngine.isCameraEnabled && currentCall.status != "connected" {
+                VisioLocalCameraPreviewRepresentable(session: visioEngine.cameraCaptureBox.session)
+                    .ignoresSafeArea()
+                    .overlay(Color.black.opacity(0.32))
             }
             #endif
 
@@ -282,7 +281,7 @@ public struct ActiveCallFullScreenView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 11))
-                        Text(isSharingScreen ? "Partage d'écran actif" : "Appel chiffré")
+                        Text(visioEngine.isScreenSharing ? "Partage d'écran actif" : "Appel chiffré")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                     }
                     .foregroundStyle(.white.opacity(0.78))
@@ -311,7 +310,7 @@ public struct ActiveCallFullScreenView: View {
                 Spacer()
 
                 #if canImport(UIKit)
-                let hideCenterAvatar = currentCall.isVideo && visioEngine.remoteVideoFrame != nil
+                let hideCenterAvatar = visioEngine.remoteVideoFrame != nil
                 #else
                 let hideCenterAvatar = false
                 #endif
@@ -416,25 +415,11 @@ public struct ActiveCallFullScreenView: View {
                         }
 
                         callControlCircle(
-                            icon: isSharingScreen ? "rectangle.inset.filled.and.person.filled" : "rectangle.on.rectangle.angled",
-                            active: isSharingScreen,
+                            icon: visioEngine.isScreenSharing ? "rectangle.inset.filled.and.person.filled" : "rectangle.on.rectangle.angled",
+                            active: visioEngine.isScreenSharing,
                             label: "Écran"
                         ) {
-                            #if canImport(ReplayKit)
-                            let rec = RPScreenRecorder.shared()
-                            if isSharingScreen {
-                                rec.stopCapture { _ in }
-                                isSharingScreen = false
-                            } else if rec.isAvailable {
-                                rec.startCapture(handler: { _, _, _ in }, completionHandler: { err in
-                                    Task { @MainActor in
-                                        isSharingScreen = (err == nil)
-                                    }
-                                })
-                            }
-                            #else
-                            isSharingScreen.toggle()
-                            #endif
+                            visioEngine.toggleScreenSharing()
                             ChatMeHaptics.light()
                         }
 
