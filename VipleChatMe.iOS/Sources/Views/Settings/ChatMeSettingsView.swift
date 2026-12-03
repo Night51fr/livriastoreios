@@ -3,6 +3,13 @@ import PhotosUI
 
 // MARK: - Onglet 5 : Profil Personnalisé, Support, Actualités `@chatme`, Confidentialité & Crédits (`ChatMeSettingsView.swift` • Swift 6)
 
+private enum ChatMeSettingsModalRoute: String, Identifiable {
+    case multiAccount
+    case gamerHub
+
+    var id: String { rawValue }
+}
+
 public struct ChatMeSettingsView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
     @Environment(\.colorScheme) private var colorScheme
@@ -10,7 +17,7 @@ public struct ChatMeSettingsView: View {
     @State private var selectedAvatarItem: PhotosPickerItem? = nil
     @State private var showingSignOutConfirm: Bool = false
     @State private var showingAdminStoryComposer: Bool = false
-    @State private var showingMultiAccountSwitcher: Bool = false
+    @State private var activeSettingsSheet: ChatMeSettingsModalRoute? = nil
     @State private var readReceipts: Bool = true
     @State private var onlineVisible: Bool = true
     @State private var locationSharing: Bool = false
@@ -28,22 +35,74 @@ public struct ChatMeSettingsView: View {
                         profileHeaderCard
 
                         NavigationLink {
-                            CompleteProfileCustomizationView()
+                            ChatMeUnifiedProfileCustomizerView()
                                 .environmentObject(vm)
                         } label: {
-                            Label("Personnaliser mon profil", systemImage: "sparkles.rectangle.stack.fill")
-                                .font(.system(size: 15, weight: .semibold))
+                            HStack(spacing: 10) {
+                                Image(systemName: "pencil.and.scribble")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Personnaliser mon profil")
+                                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    Text("Photo, bannière recadrable, Vitrine Bento & Gamer Hub")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
                         }
 
                         NavigationLink {
                             UserProfileDetailView(initialUser: vm.me)
                                 .environmentObject(vm)
                         } label: {
-                            Label("Aperçu de mon profil public & Vitrine Bento", systemImage: "person.crop.rectangle.stack.fill")
+                            Label("Aperçu de mon profil public", systemImage: "person.crop.rectangle.stack.fill")
                         }
 
                         Button {
-                            showingMultiAccountSwitcher = true
+                            activeSettingsSheet = .gamerHub
+                        } label: {
+                            if let gaming = vm.me.gamerHub, gaming.hasProfile {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "gamecontroller.fill")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(ChatMePalette.aquaMint)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Profil Cenelis Games Hub · @\(gaming.gamerHandle)")
+                                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                        Text("Personnaliser mon profil gamer · Niveau \(gaming.level) (\(gaming.xp) XP)")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "pencil.circle.fill")
+                                        .font(.system(size: 18))
+                                        .foregroundStyle(ChatMePalette.aquaMint)
+                                }
+                            } else {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "gamecontroller.fill")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(ChatMePalette.violetPulse)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Créer mon profil Cenelis Games Hub")
+                                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                        Text("Assistant de création · Accès LisLife RP offert")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(ChatMePalette.violetPulse)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundStyle(ChatMePalette.violetPulse)
+                                }
+                            }
+                        }
+
+                        Button {
+                            activeSettingsSheet = .multiAccount
                         } label: {
                             HStack {
                                 Label("Changer ou ajouter un compte", systemImage: "person.2.badge.gearshape.fill")
@@ -57,25 +116,6 @@ public struct ChatMeSettingsView: View {
                                         .padding(.vertical, 3)
                                         .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.15)))
                                         .foregroundStyle(ChatMePalette.electricBlue)
-                                }
-                            }
-                        }
-
-                        if let gaming = vm.me.gamerHub, gaming.hasProfile {
-                            NavigationLink {
-                                UserProfileDetailView(initialUser: vm.me)
-                                    .environmentObject(vm)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "gamecontroller.fill")
-                                        .foregroundStyle(ChatMePalette.aquaMint)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Profil Gamer Hub · @\(gaming.gamerHandle)")
-                                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                                        Text("Niveau \(gaming.level) · \(gaming.xp) XP")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(.secondary)
-                                    }
                                 }
                             }
                         }
@@ -208,52 +248,40 @@ public struct ChatMeSettingsView: View {
 
                     Section("Réseau Social, Créateur & Communautés") {
                         NavigationLink {
-                            ChatMeBentoProfileEditorSheet()
+                            ChatMeMemoriesAndWrappedSheet()
                                 .environmentObject(vm)
                         } label: {
-                            Label("Vitrine Bento, Bannière & Cadres d'avatar", systemImage: "square.grid.2x2.fill")
-                        }
-
-                        NavigationLink {
-                            ChatMeAvatar3DStudioSheet()
-                                .environmentObject(vm)
-                        } label: {
-                            Label("Studio Avatar 3D Expressif", systemImage: "face.smiling.inverse")
+                            Label("Souvenirs & ChatMe Wrapped", systemImage: "sparkles.tv.fill")
                         }
 
                         NavigationLink {
                             ChatMeFriendshipPlanetSheet()
                                 .environmentObject(vm)
                         } label: {
-                            Label("Planète d'amitié & Flammes Streaks 🔥", systemImage: "globe.europe.africa.fill")
-                        }
-
-                        NavigationLink {
-                            ChatMeCloseFriendsSheet()
-                                .environmentObject(vm)
-                        } label: {
-                            Label("Cercle « Amis proches » 🟢", systemImage: "person.2.circle.fill")
-                        }
-
-                        NavigationLink {
-                            ChatMeMemoriesAndWrappedSheet()
-                                .environmentObject(vm)
-                        } label: {
-                            Label("Souvenirs & ChatMe Wrapped ✨", systemImage: "sparkles.tv.fill")
+                            Label("Flammes Streaks", systemImage: "flame.fill")
                         }
 
                         NavigationLink {
                             ChatMeCreatorAnalyticsSheet()
                                 .environmentObject(vm)
                         } label: {
-                            Label("Statistiques Créateur & Portée 📊", systemImage: "chart.bar.xaxis")
+                            Label("Statistiques", systemImage: "chart.bar.xaxis")
                         }
 
                         NavigationLink {
-                            ChatMeStoryQuestionsInboxSheet()
+                            ChatMeSocialMoreToolsView()
                                 .environmentObject(vm)
                         } label: {
-                            Label("Boîte à questions Story reçues ❓", systemImage: "questionmark.bubble.fill")
+                            HStack {
+                                Label("Voir +", systemImage: "ellipsis.circle.fill")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                                Spacer()
+                                Text("Amis proches, Q&A, Personnalisation")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                     }
 
@@ -398,8 +426,8 @@ public struct ChatMeSettingsView: View {
                             HStack {
                                 Label("Mises à jour", systemImage: "sparkles.rectangle.stack.fill")
                                 Spacer()
-                                Text("2026.12.4 (build 19)")
-                                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                Text("2026.12.5 (IntuitivUpdate)")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
                                     .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
@@ -421,7 +449,7 @@ public struct ChatMeSettingsView: View {
                                 }
                             }
                         } footer: {
-                            Text("Viple ChatMe pour iOS · v\(ChatMeDeviceIdentity.clientMarketingVersion)")
+                            Text("Viple ChatMe pour iOS · 2026.12.5 (IntuitivUpdate) (build 20)")
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding(.top, 8)
                         }
@@ -448,9 +476,15 @@ public struct ChatMeSettingsView: View {
                 StoryComposerSheet()
                     .environmentObject(vm)
             }
-            .sheet(isPresented: $showingMultiAccountSwitcher) {
-                MultiAccountSwitcherSheet()
-                    .environmentObject(vm)
+            .sheet(item: $activeSettingsSheet) { route in
+                switch route {
+                case .multiAccount:
+                    MultiAccountSwitcherSheet()
+                        .environmentObject(vm)
+                case .gamerHub:
+                    CenelisGamerHubWizardAndEditorSheet()
+                        .environmentObject(vm)
+                }
             }
             .onChange(of: selectedAvatarItem) { _, item in
                 guard let item else { return }

@@ -201,7 +201,20 @@ public final class ChatMeAPIClient {
 
     public func downloadRawData(from url: URL) async throws -> Data {
         var req = URLRequest(url: url)
-        applyHeaders(to: &req)
+        let host = (url.host ?? "").lowercased()
+        let isInternalHost = host.hasSuffix("viplenetwork.com")
+            || host.hasSuffix("cenelis.com")
+            || host.hasSuffix("viple.digital")
+            || host.hasSuffix("livria.store")
+        if isInternalHost {
+            applyHeaders(to: &req)
+        } else {
+            req.setValue(
+                "VipleChatMe-iOS/\(ChatMeDeviceIdentity.clientMarketingVersion) (Cenelis; iOS)",
+                forHTTPHeaderField: "User-Agent"
+            )
+            req.setValue("image/gif,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        }
         let (data, _) = try await session.data(for: req)
         return data
     }

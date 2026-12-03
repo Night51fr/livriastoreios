@@ -164,6 +164,7 @@ public final class ChatMeViewModel: ObservableObject {
     @Published public var activeRedditSort: String = "hot" // "hot" | "top" | "new" | "controversial"
     @Published public var activeTopWindow: String = "all" // "24h" | "week" | "month" | "all"
     @Published public var activeHashtagFilter: String? = nil
+    @Published public var activeCommunityVoiceChannel: ChatMeCommunityVoiceChannel? = nil
 
     // Appel Audio / Vidéo en cours (propulsé en coulisse par Viple Visio)
     @Published public var activeCall: ChatMeCallRecord? = nil
@@ -879,6 +880,9 @@ public final class ChatMeViewModel: ObservableObject {
 
         case "feed.updated":
             Task { await reloadDiscoverFeed() }
+
+        case "community.voice_updated":
+            Task { await reloadCommunities() }
 
         case "call.incoming":
             guard let incoming = try? decoder.decode(ChatMeCallRecord.self, from: frame.rawDataJSON) else { return }

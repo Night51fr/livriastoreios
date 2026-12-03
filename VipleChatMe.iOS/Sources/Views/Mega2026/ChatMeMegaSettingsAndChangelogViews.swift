@@ -531,11 +531,62 @@ public struct ChatMeChangelogsView: View {
         )
     ]
 
+    private let v2026_12_5_items: [ChangelogSectionItem] = [
+        ChangelogSectionItem(
+            icon: "pencil.and.scribble",
+            tint: ChatMePalette.electricBlue,
+            title: "Nouvelle vue unifiée « Personnaliser mon profil » (Native & Animée)",
+            description: "Toute la personnalisation regroupée dans un studio fluide et épuré : aperçu interactif en direct, bouton crayon sur la bannière (importer, recadrer en 3:1, dégradés, supprimer) et sur l'avatar (recadrage circulaire, cadres animés, Avatar 3D), Identité, Vitrine Bento et Gamer Hub."
+        ),
+        ChangelogSectionItem(
+            icon: "gamecontroller.fill",
+            tint: ChatMePalette.violetPulse,
+            title: "Assistant de création & Personnalisation Cenelis Games Hub",
+            description: "Créez votre profil joueur Cenelis Games directement depuis ChatMe (vérification de pseudo @gamerHandle en direct, style de jeu, plateformes, jeux favoris et accès gratuit à LisLife RP + 150 XP) et personnalisez-le à tout moment."
+        ),
+        ChangelogSectionItem(
+            icon: "text.bubble.fill",
+            tint: ChatMePalette.aquaMint,
+            title: "Barre de message extensible façon iMessage",
+            description: "Dès que vous touchez la zone de saisie, la barre s'agrandit en masquant les icônes autour et au-dessus pour lire confortablement votre texte. Elle s'adapte sur plusieurs lignes jusqu'à une hauteur maximale maîtrisée, puis permet de faire défiler votre texte au doigt."
+        ),
+        ChangelogSectionItem(
+            icon: "bubble.left.and.bubble.right.fill",
+            tint: ChatMePalette.electricBlue,
+            title: "Bulles colorées distinctes pour les messages reçus",
+            description: "Les messages de vos interlocuteurs s'affichent désormais dans une véritable bulle colorée contrastée avec contour subtil et pointe directionnelle, clairement différenciée de vos propres bulles."
+        ),
+        ChangelogSectionItem(
+            icon: "sparkles.rectangle.stack.fill",
+            tint: Color(chatMeHex: "#EC4899"),
+            title: "Catalogue de GIFs animés intégré sans configuration",
+            description: "Recherche instantanée et tendances de GIFs animés prêtes à l'emploi via API publique intégrée (avec aperçus rapides et secours Wikimedia Commons sans clé)."
+        ),
+        ChangelogSectionItem(
+            icon: "speaker.wave.2.bubble.left.fill",
+            tint: ChatMePalette.onlineGreen,
+            title: "Salons vocaux publics permanents dans les communautés",
+            description: "Créez des salons vocaux dans n'importe quelle communauté c/… et rejoignez-les librement en audio temps réel. Les salons restent visibles et ouverts même lorsqu'ils sont vides."
+        ),
+        ChangelogSectionItem(
+            icon: "key.fill",
+            tint: ChatMePalette.starAmber,
+            title: "Communautés sur invitation par code d'accès",
+            description: "Créez des communautés privées accessibles uniquement via un code d'invitation (CM-XXXXXX), incluant publications, Wiki et salons vocaux dédiés aux membres invités."
+        ),
+        ChangelogSectionItem(
+            icon: "ellipsis.circle.fill",
+            tint: ChatMePalette.aquaMint,
+            title: "Réglages « Réseau Social, Créateur & Communautés » simplifiés",
+            description: "Accès direct à Souvenirs & ChatMe Wrapped, Flammes Streaks et Statistiques, avec un menu « Voir + » regroupant proprement les outils complémentaires."
+        )
+    ]
+
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // Correctif 2026.12.4 (build 19) : Correction de bugs lors des appels
-                VStack(alignment: .leading, spacing: 12) {
+                // Version 2026.12.5 (IntuitivUpdate) (build 20)
+                VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         Text("DERNIÈRE MISE À JOUR")
                             .font(.system(size: 10.5, weight: .black, design: .rounded))
@@ -543,6 +594,60 @@ public struct ChatMeChangelogsView: View {
                             .padding(.vertical, 4)
                             .background(Capsule().fill(ChatMePalette.brandGradient))
                             .foregroundStyle(.white)
+                        Spacer()
+                        Text("3 décembre 2026 · Build 20")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text("2026.12.5 (IntuitivUpdate) (build 20)")
+                        .font(.system(size: 23, weight: .black, design: .rounded))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+
+                    Text("Une expérience repensée pour être plus naturelle, fluide et lisible au quotidien : studio unifié « Personnaliser mon profil » avec recadrage natif, assistant Cenelis Games Hub, barre d'écriture extensible façon iMessage, bulles reçues contrastées, GIFs instantanés, salons vocaux permanents et communautés sur invitation.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                        .lineSpacing(3)
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(Array(v2026_12_5_items.enumerated()), id: \.offset) { _, item in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(item.tint)
+                                    .frame(width: 34, height: 34)
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(item.tint.opacity(0.14)))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                    Text(item.description)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(18)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(ChatMePalette.cardBackground(for: colorScheme))
+                )
+
+                // Correctif 2026.12.4 (build 19) : Correction de bugs lors des appels
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("CORRECTIF AUDIO")
+                            .font(.system(size: 10.5, weight: .black, design: .rounded))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                            .foregroundStyle(.secondary)
                         Spacer()
                         Text("3 décembre 2026 · Build 19")
                             .font(.system(size: 12, weight: .semibold))

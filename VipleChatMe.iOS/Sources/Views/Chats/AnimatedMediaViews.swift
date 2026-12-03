@@ -206,6 +206,8 @@ public struct GifPickerSheet: View {
 
     @State private var query: String = ""
     @State private var pickedGifItem: PhotosPickerItem? = nil
+    @State private var isLoadingGifs: Bool = false
+    @State private var searchDebounceTask: Task<Void, Never>? = nil
 
     private let quickCategories = ["Tendances", "Humour", "Amour", "Fête", "Réactions", "Surprise", "Émotions", "Animaux", "Quotidien", "Gaming"]
 
@@ -226,8 +228,17 @@ public struct GifPickerSheet: View {
                         ForEach(quickCategories, id: \.self) { cat in
                             let isSelected = (cat == "Tendances" && query.isEmpty) || query.caseInsensitiveCompare(cat) == .orderedSame
                             Button {
+                                searchDebounceTask?.cancel()
                                 query = cat == "Tendances" ? "" : cat
-                                Task { await vm.searchGifs(query: query) }
+                                Task {
+                                    isLoadingGifs = true
+                                    if query.isEmpty {
+                                        await vm.loadTrendingGifs()
+                                    } else {
+                                        await vm.searchGifs(query: query)
+                                    }
+                                    isLoadingGifs = false
+                                }
                             } label: {
                                 Text(cat)
                                     .font(.system(size: 12.5, weight: .bold, design: .rounded))
@@ -244,53 +255,68 @@ public struct GifPickerSheet: View {
                     .padding(.horizontal, 14)
                 }
 
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(activeGifs) { gif in
-                            if let gifURL = ChatMeAPIClient.shared.resolveMediaURL(gif.url) {
-                                Button {
-                                    Task {
-                                        await vm.sendCatalogGif(gif, in: conversationId, replyToId: replyToId)
-                                        dismiss()
-                                    }
-                                } label: {
-                                    ZStack(alignment: .bottomLeading) {
-                                        #if canImport(UIKit)
-                                        AnimatedGIFView(url: gifURL)
-                                            .frame(height: 128)
-                                        #else
-                                        AsyncImage(url: gifURL)
-                                            .frame(height: 128)
-                                        #endif
+                if isLoadingGifs && activeGifs.isEmpty {
+                    Spacer()
+                    ProgressView("Chargement des GIFs…")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    Spacer()
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(activeGifs) { gif in
+                                let displayRaw = gif.previewUrl.isEmpty ? gif.url : gif.previewUrl
+                                if let gifURL = ChatMeAPIClient.shared.resolveMediaURL(displayRaw) {
+                                    Button {
+                                        Task {
+                                            await vm.sendCatalogGif(gif, in: conversationId, replyToId: replyToId)
+                                            dismiss()
+                                        }
+                                    } label: {
+                                        ZStack(alignment: .bottomLeading) {
+                                            #if canImport(UIKit)
+                                            AnimatedGIFView(url: gifURL)
+                                                .frame(height: 128)
+                                            #else
+                                            AsyncImage(url: gifURL)
+                                                .frame(height: 128)
+                                            #endif
 
-                                        LinearGradient(
-                                            colors: [.clear, .black.opacity(0.65)],
-                                            startPoint: .center,
-                                            endPoint: .bottom
-                                        )
+                                            LinearGradient(
+                                                colors: [.clear, .black.opacity(0.65)],
+                                                startPoint: .center,
+                                                endPoint: .bottom
+                                            )
 
-                                        Text(gif.title)
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .lineLimit(1)
-                                            .padding(8)
+                                            Text(gif.title)
+                                                .font(.system(size: 11.5, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                                .padding(8)
+                                        }
+                                        .frame(height: 128)
+                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     }
-                                    .frame(height: 128)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 16)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 16)
                 }
             }
             .navigationTitle("Envoyer un GIF")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Rechercher un GIF…")
             .onChange(of: query) { _, val in
-                Task { await vm.searchGifs(query: val) }
+                searchDebounceTask?.cancel()
+                searchDebounceTask = Task {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled else { return }
+                    isLoadingGifs = true
+                    await vm.searchGifs(query: val)
+                    isLoadingGifs = false
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

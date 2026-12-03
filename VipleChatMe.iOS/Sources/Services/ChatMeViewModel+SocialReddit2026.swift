@@ -553,7 +553,8 @@ extension ChatMeViewModel {
         bannerHex: String,
         rules: [String],
         flairs: [String],
-        allowAnonymous: Bool
+        allowAnonymous: Bool,
+        isPrivate: Bool = false
     ) async -> ChatMeCommunity? {
         do {
             let res: ChatMeCommunitiesResponse = try await api.postJSON("/communities", body: [
@@ -564,12 +565,13 @@ extension ChatMeViewModel {
                 "bannerHex": bannerHex,
                 "rules": rules,
                 "flairs": flairs,
-                "allowAnonymous": allowAnonymous
+                "allowAnonymous": allowAnonymous,
+                "isPrivate": isPrivate
             ])
             if res.ok {
                 if let list = res.communities { self.communities = list }
                 ChatMeHaptics.success()
-                showToast("Communauté créée avec succès !")
+                showToast(isPrivate ? "Communauté sur invitation créée !" : "Communauté créée avec succès !")
                 return res.community
             }
             if let err = res.error { showToast(err) }
@@ -577,6 +579,193 @@ extension ChatMeViewModel {
             showToast(error.localizedDescription)
         }
         return nil
+    }
+
+    public func joinCommunityByInviteCode(_ rawCode: String) async -> ChatMeCommunity? {
+        let clean = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !clean.isEmpty else { return nil }
+        do {
+            let res: ChatMeCommunitiesResponse = try await api.postJSON("/communities/join-by-code", body: [
+                "inviteCode": clean
+            ])
+            if res.ok {
+                if let list = res.communities { self.communities = list }
+                ChatMeHaptics.success()
+                showToast("Communauté débloquée et rejointe !")
+                return res.community
+            }
+            if let err = res.error { showToast(err) }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return nil
+    }
+
+    public func regenerateCommunityInviteCode(communityId: Int, isPrivate: Bool = true) async -> ChatMeCommunity? {
+        if let res: ChatMeCommunitiesResponse = try? await api.postJSON("/communities/\(communityId)/invite-code", body: [
+            "isPrivate": isPrivate
+        ]), res.ok {
+            if let list = res.communities { self.communities = list }
+            ChatMeHaptics.success()
+            showToast(isPrivate ? "Nouveau code d'invitation généré" : "Communauté rendue publique")
+            return res.community
+        }
+        return nil
+    }
+
+    // MARK: Salons Vocaux Publics Persistants des Communautés & Profil Cenelis Games Hub
+
+    public func createCommunityVoiceChannel(
+        communityId: Int,
+        name: String,
+        topic: String,
+        iconEmoji: String
+    ) async -> ChatMeCommunityVoiceChannel? {
+        do {
+            let res: ChatMeCommunityVoiceChannelResponse = try await api.postJSON("/communities/\(communityId)/voice-channels", body: [
+                "name": name,
+                "topic": topic,
+                "iconEmoji": iconEmoji
+            ])
+            if res.ok {
+                if let list = res.communities { self.communities = list }
+                ChatMeHaptics.success()
+                showToast("Salon vocal créé !")
+                return res.channel
+            }
+            if let err = res.error { showToast(err) }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return nil
+    }
+
+    public func joinCommunityVoiceChannel(communityId: Int, channel: ChatMeCommunityVoiceChannel) async {
+        guard activeCall == nil else {
+            showToast("Terminez d'abord votre appel téléphonique en cours.")
+            return
+        }
+
+        if let prev = activeCommunityVoiceChannel, prev.id != channel.id {
+            await api.postFireAndForget("/communities/\(prev.communityId)/voice-channels/\(prev.id)/leave", body: [:])
+        }
+
+        do {
+            let res: ChatMeCommunityVoiceChannelResponse = try await api.postJSON("/communities/\(communityId)/voice-channels/\(channel.id)/join", body: [:])
+            if res.ok {
+                if let list = res.communities { self.communities = list }
+                let joined = res.channel ?? channel
+                self.activeCommunityVoiceChannel = joined
+
+                let roomCall = ChatMeCallRecord(
+                    id: "cmcvc-\(joined.id)",
+                    conversationId: 0,
+                    peer: ChatMeUser(displayName: joined.name),
+                    caller: nil,
+                    callee: nil,
+                    isOutgoing: true,
+                    isVideo: false,
+                    status: "connected",
+                    visioRoomCode: joined.visioRoomCode,
+                    visioRelayWsUrl: joined.visioRelayWsUrl,
+                    startedAtUtc: ISO8601DateFormatter().string(from: Date()),
+                    durationSeconds: 0
+                )
+                ChatMeVisioCallEngine.shared.connectIfNeeded(
+                    for: roomCall,
+                    muted: false,
+                    speakerOn: true,
+                    videoEnabled: false,
+                    frontCamera: true
+                )
+                ChatMeHaptics.medium()
+                showToast("Connecté au salon \(joined.iconEmoji) \(joined.name)")
+            } else if let err = res.error {
+                showToast(err)
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func leaveActiveCommunityVoiceChannel() async {
+        guard let cur = activeCommunityVoiceChannel else { return }
+        self.activeCommunityVoiceChannel = nil
+        if activeCall == nil {
+            ChatMeVisioCallEngine.shared.disconnect()
+        }
+        if let res: ChatMeCommunityVoiceChannelResponse = try? await api.postJSON("/communities/\(cur.communityId)/voice-channels/\(cur.id)/leave", body: [:]),
+           let list = res.communities {
+            self.communities = list
+        }
+        ChatMeHaptics.light()
+    }
+
+    public func deleteCommunityVoiceChannel(communityId: Int, channelId: Int) async {
+        if activeCommunityVoiceChannel?.id == channelId {
+            await leaveActiveCommunityVoiceChannel()
+        }
+        if let res: ChatMeCommunityVoiceChannelResponse = try? await api.deleteJSON("/communities/\(communityId)/voice-channels/\(channelId)"),
+           res.ok, let list = res.communities {
+            self.communities = list
+            ChatMeHaptics.light()
+            showToast("Salon vocal supprimé")
+        }
+    }
+
+    public func checkGamerHandleAvailability(_ handle: String) async -> (available: Bool, cleanHandle: String, error: String?) {
+        let clean = handle.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "@", with: "")
+        guard clean.count >= 3 else {
+            return (false, clean, "Choisissez au moins 3 caractères.")
+        }
+        if let res: ChatMeGamerHandleCheckResponse = try? await api.getJSON("/gamer-hub/check-handle", queryItems: [
+            URLQueryItem(name: "handle", value: clean)
+        ]), res.ok {
+            return (res.available, res.cleanHandle ?? clean, res.error)
+        }
+        return (true, clean, nil)
+    }
+
+    public func upsertGamerHubProfile(
+        gamerHandle: String,
+        displayName: String,
+        bannerColor: String,
+        bio: String,
+        statusText: String,
+        gamerMotto: String,
+        playstyleTag: String,
+        platforms: [String],
+        favoriteGenres: [String],
+        favoriteGames: [String],
+        claimFreeLisLife: Bool = true
+    ) async -> Bool {
+        do {
+            let res: ChatMeGamerHubUpsertResponse = try await api.postJSON("/gamer-hub/upsert", body: [
+                "gamerHandle": gamerHandle,
+                "displayName": displayName,
+                "bannerColor": bannerColor,
+                "bio": bio,
+                "statusText": statusText,
+                "gamerMotto": gamerMotto,
+                "playstyleTag": playstyleTag,
+                "platforms": platforms,
+                "favoriteGenres": favoriteGenres,
+                "favoriteGames": favoriteGames,
+                "claimFreeLisLife": claimFreeLisLife
+            ])
+            if res.ok {
+                if let updatedMe = res.me {
+                    self.me = updatedMe
+                }
+                ChatMeHaptics.success()
+                showToast("Profil Cenelis Games Hub enregistré !")
+                return true
+            }
+            if let err = res.error { showToast(err) }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+        return false
     }
 
     public func toggleJoinCommunity(communityId: Int, memberFlair: String? = nil, flairColor: String? = nil) async -> ChatMeCommunity? {

@@ -651,6 +651,23 @@ private struct MessageStandaloneMediaBubbleView: View {
     }
 }
 
+private struct MessageDirectionalBubbleShape: Shape {
+    let isMine: Bool
+    let cornerRadius: CGFloat
+    let isCapsule: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let tailRadius: CGFloat = isCapsule ? cornerRadius : 5
+        return UnevenRoundedRectangle(
+            topLeadingRadius: cornerRadius,
+            bottomLeadingRadius: isMine ? cornerRadius : tailRadius,
+            bottomTrailingRadius: isMine ? tailRadius : cornerRadius,
+            topTrailingRadius: cornerRadius,
+            style: .continuous
+        ).path(in: rect)
+    }
+}
+
 private struct MessageViewOnceBubbleButton: View {
     @Environment(\.colorScheme) private var colorScheme
     let message: ChatMeMessage
@@ -660,6 +677,7 @@ private struct MessageViewOnceBubbleButton: View {
     let onOpen: () -> Void
 
     var body: some View {
+        let bubbleShape = MessageDirectionalBubbleShape(isMine: isMine, cornerRadius: cornerRadius, isCapsule: false)
         Button {
             if !message.isViewOnceConsumed {
                 onOpen()
@@ -681,8 +699,13 @@ private struct MessageViewOnceBubbleButton: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                bubbleShape
                     .fill(isMine ? AnyShapeStyle(theme.bubbleGradient) : AnyShapeStyle(ChatMePalette.incomingBubble(for: colorScheme)))
+                    .overlay(
+                        bubbleShape
+                            .stroke(isMine ? Color.clear : ChatMePalette.incomingBubbleStroke(for: colorScheme), lineWidth: 1.15)
+                    )
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06), radius: 3, x: 0, y: 1)
             )
         }
         .buttonStyle(.plain)
@@ -714,6 +737,21 @@ private struct MessageFramedBubbleCardView: View {
     }
 
     var body: some View {
+        let bubbleShape = MessageDirectionalBubbleShape(
+            isMine: isMine,
+            cornerRadius: cornerRadius,
+            isCapsule: bubbleStyle == "capsule"
+        )
+        let strokeColor: Color = {
+            if isHighlightedReminder {
+                return ChatMePalette.starAmber
+            }
+            if bubbleStyle == "glass" {
+                return Color.white.opacity(0.28)
+            }
+            return isMine ? Color.clear : ChatMePalette.incomingBubbleStroke(for: colorScheme)
+        }()
+
         VStack(alignment: .leading, spacing: 7) {
             if !message.forwardedFromName.isEmpty && !message.deletedForEveryone {
                 HStack(spacing: 4) {
@@ -753,7 +791,7 @@ private struct MessageFramedBubbleCardView: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 9)
         .background(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            bubbleShape
                 .fill(
                     isMine
                         ? AnyShapeStyle(theme.bubbleGradient.opacity(bubbleStyle == "glass" ? 0.80 : 1.0))
@@ -762,14 +800,13 @@ private struct MessageFramedBubbleCardView: View {
                             : AnyShapeStyle(ChatMePalette.incomingBubble(for: colorScheme)))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    bubbleShape
                         .stroke(
-                            isHighlightedReminder
-                                ? ChatMePalette.starAmber
-                                : (bubbleStyle == "glass" ? Color.white.opacity(0.28) : Color.clear),
-                            lineWidth: isHighlightedReminder ? 2.4 : 1
+                            strokeColor,
+                            lineWidth: isHighlightedReminder ? 2.4 : 1.15
                         )
                 )
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06), radius: 3, x: 0, y: 1)
         )
     }
 }

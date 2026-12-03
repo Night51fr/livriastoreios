@@ -592,6 +592,63 @@ public struct ChatMeCommunityTopContributor: Codable, Identifiable, Hashable, Se
     }
 }
 
+public struct ChatMeCommunityVoiceChannel: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var communityId: Int
+    public var name: String
+    public var topic: String
+    public var iconEmoji: String
+    public var visioRoomCode: String
+    public var visioRelayWsUrl: String
+    public var participants: [ChatMeUser]
+    public var participantsCount: Int
+    public var isJoinedByMe: Bool
+    public var createdById: Int
+    public var createdAtUtc: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, communityId, name, topic, iconEmoji, visioRoomCode, visioRelayWsUrl
+        case participants, participantsCount, isJoinedByMe, createdById, createdAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        communityId = try c.decodeIfPresent(Int.self, forKey: .communityId) ?? 0
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Salon vocal"
+        topic = try c.decodeIfPresent(String.self, forKey: .topic) ?? ""
+        iconEmoji = try c.decodeIfPresent(String.self, forKey: .iconEmoji) ?? "🔊"
+        visioRoomCode = try c.decodeIfPresent(String.self, forKey: .visioRoomCode) ?? ""
+        visioRelayWsUrl = try c.decodeIfPresent(String.self, forKey: .visioRelayWsUrl) ?? ""
+        participants = try c.decodeIfPresent([ChatMeUser].self, forKey: .participants) ?? []
+        participantsCount = try c.decodeIfPresent(Int.self, forKey: .participantsCount) ?? participants.count
+        isJoinedByMe = try c.decodeIfPresent(Bool.self, forKey: .isJoinedByMe) ?? false
+        createdById = try c.decodeIfPresent(Int.self, forKey: .createdById) ?? 0
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+    }
+}
+
+public struct ChatMeCommunityVoiceChannelResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var channel: ChatMeCommunityVoiceChannel?
+    public var community: ChatMeCommunity?
+    public var communities: [ChatMeCommunity]?
+}
+
+public struct ChatMeGamerHandleCheckResponse: Codable, Sendable {
+    public var ok: Bool
+    public var available: Bool
+    public var cleanHandle: String?
+    public var error: String?
+}
+
+public struct ChatMeGamerHubUpsertResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var me: ChatMeUser?
+}
+
 public struct ChatMeCommunity: Codable, Identifiable, Hashable, Sendable {
     public var id: Int
     public var slug: String
@@ -606,6 +663,7 @@ public struct ChatMeCommunity: Codable, Identifiable, Hashable, Sendable {
     public var minKarmaToPost: Int
     public var allowAnonymous: Bool
     public var isPrivate: Bool
+    public var inviteCode: String
     public var membersCount: Int
     public var postsCount: Int
     public var modQueueCount: Int
@@ -616,13 +674,14 @@ public struct ChatMeCommunity: Codable, Identifiable, Hashable, Sendable {
     public var myMemberFlairColor: String
     public var wikiPages: [ChatMeCommunityWikiPage]
     public var topContributors: [ChatMeCommunityTopContributor]
+    public var voiceChannels: [ChatMeCommunityVoiceChannel]
     public var createdAtUtc: String
 
     enum CodingKeys: String, CodingKey {
         case id, slug, prefixedSlug, title, description, iconEmoji, bannerHex
-        case rules, flairs, automodKeywords, minKarmaToPost, allowAnonymous, isPrivate
+        case rules, flairs, automodKeywords, minKarmaToPost, allowAnonymous, isPrivate, inviteCode
         case membersCount, postsCount, modQueueCount, isJoined, myRole, isModerator
-        case myMemberFlair, myMemberFlairColor, wikiPages, topContributors, createdAtUtc
+        case myMemberFlair, myMemberFlairColor, wikiPages, topContributors, voiceChannels, createdAtUtc
     }
 
     public init(from decoder: Decoder) throws {
@@ -640,6 +699,7 @@ public struct ChatMeCommunity: Codable, Identifiable, Hashable, Sendable {
         minKarmaToPost = try c.decodeIfPresent(Int.self, forKey: .minKarmaToPost) ?? 0
         allowAnonymous = try c.decodeIfPresent(Bool.self, forKey: .allowAnonymous) ?? true
         isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
+        inviteCode = try c.decodeIfPresent(String.self, forKey: .inviteCode) ?? ""
         membersCount = try c.decodeIfPresent(Int.self, forKey: .membersCount) ?? 1
         postsCount = try c.decodeIfPresent(Int.self, forKey: .postsCount) ?? 0
         modQueueCount = try c.decodeIfPresent(Int.self, forKey: .modQueueCount) ?? 0
@@ -650,6 +710,7 @@ public struct ChatMeCommunity: Codable, Identifiable, Hashable, Sendable {
         myMemberFlairColor = try c.decodeIfPresent(String.self, forKey: .myMemberFlairColor) ?? "#00C9B1"
         wikiPages = try c.decodeIfPresent([ChatMeCommunityWikiPage].self, forKey: .wikiPages) ?? []
         topContributors = try c.decodeIfPresent([ChatMeCommunityTopContributor].self, forKey: .topContributors) ?? []
+        voiceChannels = try c.decodeIfPresent([ChatMeCommunityVoiceChannel].self, forKey: .voiceChannels) ?? []
         createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
     }
 }

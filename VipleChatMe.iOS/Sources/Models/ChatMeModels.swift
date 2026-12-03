@@ -87,6 +87,11 @@ public struct ChatMeGamerHubProfile: Codable, Hashable, Sendable {
     public var bannerColor: String
     public var bio: String
     public var statusText: String
+    public var gamerMotto: String
+    public var playstyleTag: String
+    public var platforms: [String]
+    public var favoriteGenres: [String]
+    public var favoriteGames: [String]
     public var isOnlineInGame: Bool
     public var xp: Int
     public var level: Int
@@ -94,8 +99,49 @@ public struct ChatMeGamerHubProfile: Codable, Hashable, Sendable {
     public var dlcs: [String]
     public var rpCharacter: ChatMeGamerRpCharacter?
 
+    public init(
+        hasProfile: Bool = false,
+        gamerHandle: String = "",
+        displayName: String = "",
+        avatarUrl: String = "",
+        bannerColor: String = "#00F0FF",
+        bio: String = "",
+        statusText: String = "Prêt à rejoindre la ville",
+        gamerMotto: String = "",
+        playstyleTag: String = "Polyvalent",
+        platforms: [String] = ["PC", "iOS"],
+        favoriteGenres: [String] = ["Roleplay"],
+        favoriteGames: [String] = ["LisLife RP"],
+        isOnlineInGame: Bool = false,
+        xp: Int = 150,
+        level: Int = 1,
+        ownsLisLife: Bool = false,
+        dlcs: [String] = [],
+        rpCharacter: ChatMeGamerRpCharacter? = nil
+    ) {
+        self.hasProfile = hasProfile
+        self.gamerHandle = gamerHandle
+        self.displayName = displayName
+        self.avatarUrl = avatarUrl
+        self.bannerColor = bannerColor
+        self.bio = bio
+        self.statusText = statusText
+        self.gamerMotto = gamerMotto
+        self.playstyleTag = playstyleTag
+        self.platforms = platforms
+        self.favoriteGenres = favoriteGenres
+        self.favoriteGames = favoriteGames
+        self.isOnlineInGame = isOnlineInGame
+        self.xp = xp
+        self.level = level
+        self.ownsLisLife = ownsLisLife
+        self.dlcs = dlcs
+        self.rpCharacter = rpCharacter
+    }
+
     enum CodingKeys: String, CodingKey {
         case hasProfile, gamerHandle, displayName, avatarUrl, bannerColor, bio, statusText
+        case gamerMotto, playstyleTag, platforms, favoriteGenres, favoriteGames
         case isOnlineInGame, xp, level, ownsLisLife, dlcs, rpCharacter
     }
 
@@ -108,6 +154,11 @@ public struct ChatMeGamerHubProfile: Codable, Hashable, Sendable {
         bannerColor = try c.decodeIfPresent(String.self, forKey: .bannerColor) ?? "#00F0FF"
         bio = try c.decodeIfPresent(String.self, forKey: .bio) ?? ""
         statusText = try c.decodeIfPresent(String.self, forKey: .statusText) ?? ""
+        gamerMotto = try c.decodeIfPresent(String.self, forKey: .gamerMotto) ?? ""
+        playstyleTag = try c.decodeIfPresent(String.self, forKey: .playstyleTag) ?? "Polyvalent"
+        platforms = try c.decodeIfPresent([String].self, forKey: .platforms) ?? ["PC", "iOS"]
+        favoriteGenres = try c.decodeIfPresent([String].self, forKey: .favoriteGenres) ?? ["Roleplay"]
+        favoriteGames = try c.decodeIfPresent([String].self, forKey: .favoriteGames) ?? ["LisLife RP"]
         isOnlineInGame = try c.decodeIfPresent(Bool.self, forKey: .isOnlineInGame) ?? false
         xp = try c.decodeIfPresent(Int.self, forKey: .xp) ?? 0
         level = try c.decodeIfPresent(Int.self, forKey: .level) ?? 1

@@ -104,6 +104,8 @@ internal final class ChatThreadCoordinator: ObservableObject {
     @Published var sendSilently: Bool = false
     @Published var showingFileImporter: Bool = false
     @Published var showingBlockConfirmAlert: Bool = false
+    @Published var isComposerFocused: Bool = false
+    @Published var composerMeasuredHeight: CGFloat = 38
 
     @Published var activeSheet: ChatThreadModalSheet? = nil
     @Published var activeFullScreen: ChatThreadFullScreenCover? = nil
@@ -494,16 +496,20 @@ private struct ChatThreadMainColumnView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ChatThreadTopBannersView(conversationId: conversationId, coord: coord)
+            if !coord.isComposerFocused {
+                ChatThreadTopBannersView(conversationId: conversationId, coord: coord)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
             ChatThreadMessagesScrollView(conversationId: conversationId, coord: coord)
 
-            if coord.showingStickerTray {
+            if coord.showingStickerTray && !coord.isComposerFocused {
                 ChatThreadStickerTrayView(conversationId: conversationId, coord: coord)
             }
 
             ChatThreadComposerSectionView(conversationId: conversationId, coord: coord)
         }
+        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: coord.isComposerFocused)
     }
 }
 
@@ -1587,13 +1593,13 @@ private struct ChatThreadComposerContextBannersView: View {
     @ObservedObject var coord: ChatThreadCoordinator
 
     var body: some View {
-        if coord.draftText.hasPrefix("/") && !isReadOnly {
+        if coord.draftText.hasPrefix("/") && !isReadOnly && !coord.isComposerFocused {
             SlashCommandAutocompleteBar(input: coord.draftText) { chosenCmd in
                 coord.draftText = chosenCmd
             }
         }
 
-        if let rep = coord.replyTarget {
+        if !coord.isComposerFocused, let rep = coord.replyTarget {
             HStack(spacing: 10) {
                 Rectangle()
                     .fill(theme.primaryColor)
@@ -1619,7 +1625,7 @@ private struct ChatThreadComposerContextBannersView: View {
             .background(ChatMePalette.cardBackground(for: colorScheme))
         }
 
-        if let editMsg = coord.editingTarget {
+        if !coord.isComposerFocused, let editMsg = coord.editingTarget {
             HStack(spacing: 10) {
                 Image(systemName: "pencil.circle.fill").foregroundStyle(.orange)
                 Text("Modification : \(editMsg.body)")
@@ -1638,7 +1644,7 @@ private struct ChatThreadComposerContextBannersView: View {
             .background(ChatMePalette.cardBackground(for: colorScheme))
         }
 
-        if let schedDate = coord.pendingScheduleDate, coord.editingTarget == nil {
+        if !coord.isComposerFocused, let schedDate = coord.pendingScheduleDate, coord.editingTarget == nil {
             HStack(spacing: 10) {
                 Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 15, weight: .bold))
@@ -1672,7 +1678,7 @@ private struct ChatThreadComposerContextBannersView: View {
             .background(ChatMePalette.starAmber.opacity(0.12))
         }
 
-        if coord.sendSilently && !isReadOnly && coord.editingTarget == nil {
+        if !coord.isComposerFocused && coord.sendSilently && !isReadOnly && coord.editingTarget == nil {
             HStack(spacing: 9) {
                 Image(systemName: "bell.slash.fill")
                     .font(.system(size: 13.5, weight: .bold))
@@ -1839,41 +1845,72 @@ private struct ChatThreadStandardInputBarView: View {
     var body: some View {
         let accent = theme.primaryColor
         HStack(alignment: .bottom, spacing: 8) {
-            ChatThreadPlusAttachmentMenuButton(conversationId: conversationId, accentColor: accent, coord: coord)
+            if !coord.isComposerFocused {
+                ChatThreadPlusAttachmentMenuButton(conversationId: conversationId, accentColor: accent, coord: coord)
+                    .transition(.scale.combined(with: .opacity))
 
-            PhotosPicker(selection: $coord.selectedPhotoItem, matching: .any(of: [.images, .videos])) {
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .padding(.bottom, 6)
+                PhotosPicker(selection: $coord.selectedPhotoItem, matching: .any(of: [.images, .videos])) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .padding(.bottom, 6)
+                }
+                .transition(.scale.combined(with: .opacity))
+
+                Button {
+                    coord.activeSheet = .gifPicker
+                } label: {
+                    Text("GIF")
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(accent, lineWidth: 1.5)
+                        )
+                        .padding(.bottom, 5)
+                }
+                .transition(.scale.combined(with: .opacity))
+            } else {
+                Button {
+                    #if canImport(UIKit)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    #endif
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        coord.isComposerFocused = false
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 36)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
             }
 
-            Button {
-                coord.activeSheet = .gifPicker
-            } label: {
-                Text("GIF")
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(accent, lineWidth: 1.5)
-                    )
-                    .padding(.bottom, 5)
-            }
-
-            ChatThreadTextFieldCapsuleView(conversationId: conversationId, accentColor: accent, coord: coord)
-
-            ChatThreadTrailingSendOrQuickButtonsView(
+            ChatThreadTextFieldCapsuleView(
                 conversationId: conversationId,
                 conversation: conversation,
                 theme: theme,
+                accentColor: accent,
                 coord: coord
             )
+
+            if !coord.isComposerFocused {
+                ChatThreadTrailingSendOrQuickButtonsView(
+                    conversationId: conversationId,
+                    conversation: conversation,
+                    theme: theme,
+                    coord: coord
+                )
+                .transition(.scale.combined(with: .opacity))
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
+        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: coord.isComposerFocused)
     }
 }
 
@@ -2007,60 +2044,264 @@ private struct ChatThreadPlusAttachmentMenuButton: View {
     }
 }
 
+#if canImport(UIKit)
+private struct ChatMeIMessageExpandingTextView: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    @Binding var measuredHeight: CGFloat
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+    let textColor: UIColor
+    let placeholderColor: UIColor
+
+    final class ContainerView: UIView, UITextViewDelegate {
+        let textView = UITextView()
+        let placeholderLabel = UILabel()
+        var onTextChanged: ((String) -> Void)?
+        var onFocusChanged: ((Bool) -> Void)?
+        var onHeightChanged: ((CGFloat) -> Void)?
+        var minHeight: CGFloat = 36
+        var maxHeight: CGFloat = 138
+        private var lastReportedWidth: CGFloat = 0
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+
+            textView.backgroundColor = .clear
+            textView.font = .systemFont(ofSize: 16)
+            textView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+            textView.textContainer.lineFragmentPadding = 0
+            textView.isScrollEnabled = false
+            textView.showsVerticalScrollIndicator = true
+            textView.alwaysBounceVertical = false
+            textView.keyboardDismissMode = .interactive
+            textView.delegate = self
+            textView.translatesAutoresizingMaskIntoConstraints = false
+
+            placeholderLabel.text = "Message…"
+            placeholderLabel.font = .systemFont(ofSize: 16)
+            placeholderLabel.isUserInteractionEnabled = false
+            placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+
+            addSubview(textView)
+            addSubview(placeholderLabel)
+
+            NSLayoutConstraint.activate([
+                textView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                textView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                textView.topAnchor.constraint(equalTo: topAnchor),
+                textView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+                placeholderLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8)
+            ])
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if abs(bounds.width - lastReportedWidth) > 1 {
+                lastReportedWidth = bounds.width
+                recalculateHeight()
+            }
+        }
+
+        func recalculateHeight() {
+            let targetWidth = bounds.width > 20 ? bounds.width : (UIScreen.main.bounds.width - 86)
+            let fitted = textView.sizeThatFits(CGSize(width: targetWidth, height: .greatestFiniteMagnitude))
+            let clamped = min(max(minHeight, ceil(fitted.height)), maxHeight)
+            let needsInternalScroll = fitted.height > (maxHeight + 1)
+            if textView.isScrollEnabled != needsInternalScroll {
+                textView.isScrollEnabled = needsInternalScroll
+                textView.alwaysBounceVertical = needsInternalScroll
+            }
+            if needsInternalScroll {
+                textView.scrollRangeToVisible(textView.selectedRange)
+            }
+            placeholderLabel.isHidden = !textView.text.isEmpty
+            onHeightChanged?(clamped)
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            placeholderLabel.isHidden = !textView.text.isEmpty
+            onTextChanged?(textView.text)
+            recalculateHeight()
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            onFocusChanged?(true)
+            recalculateHeight()
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            onFocusChanged?(false)
+            recalculateHeight()
+        }
+    }
+
+    func makeUIView(context: Context) -> ContainerView {
+        let view = ContainerView()
+        view.minHeight = minHeight
+        view.maxHeight = maxHeight
+        view.textView.text = text
+        view.textView.textColor = textColor
+        view.placeholderLabel.textColor = placeholderColor
+        view.placeholderLabel.isHidden = !text.isEmpty
+        view.onTextChanged = { updated in
+            if text != updated {
+                text = updated
+            }
+        }
+        view.onFocusChanged = { focused in
+            if isFocused != focused {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                    isFocused = focused
+                }
+            }
+        }
+        view.onHeightChanged = { newH in
+            if abs(measuredHeight - newH) > 0.5 {
+                DispatchQueue.main.async {
+                    measuredHeight = newH
+                }
+            }
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: ContainerView, context: Context) {
+        uiView.minHeight = minHeight
+        uiView.maxHeight = maxHeight
+        uiView.textView.textColor = textColor
+        uiView.placeholderLabel.textColor = placeholderColor
+        if uiView.textView.text != text {
+            uiView.textView.text = text
+            uiView.recalculateHeight()
+        }
+    }
+}
+#endif
+
 private struct ChatThreadTextFieldCapsuleView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
     @Environment(\.colorScheme) private var colorScheme
 
     let conversationId: Int
+    let conversation: ChatMeConversation?
+    let theme: ChatMeThemePreset
     let accentColor: Color
     @ObservedObject var coord: ChatThreadCoordinator
 
+    private var hasNonEmptyDraft: Bool {
+        !coord.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
+            #if canImport(UIKit)
+            ChatMeIMessageExpandingTextView(
+                text: $coord.draftText,
+                isFocused: $coord.isComposerFocused,
+                measuredHeight: $coord.composerMeasuredHeight,
+                minHeight: 36,
+                maxHeight: 138,
+                textColor: colorScheme == .dark ? UIColor(white: 0.97, alpha: 1.0) : UIColor(red: 0.04, green: 0.08, blue: 0.16, alpha: 1.0),
+                placeholderColor: UIColor.secondaryLabel
+            )
+            .frame(height: coord.composerMeasuredHeight)
+            .padding(.leading, 4)
+            .onChange(of: coord.draftText) { _, newValue in
+                let hasText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                vm.notifyTyping(in: conversationId, kind: "typing", active: hasText)
+                if coord.editingTarget == nil {
+                    vm.saveDraft(text: newValue, replyToMessageId: coord.replyTarget?.id, for: conversationId)
+                }
+            }
+            .onChange(of: coord.isComposerFocused) { _, focused in
+                if focused {
+                    coord.showingStickerTray = false
+                }
+            }
+            #else
             TextField("Message…", text: $coord.draftText, axis: .vertical)
-                .lineLimit(1...5)
-                .font(.system(size: 15.5))
+                .lineLimit(1...6)
+                .font(.system(size: 16))
                 .padding(.vertical, 8)
                 .padding(.leading, 12)
-                .onChange(of: coord.draftText) { _, newValue in
-                    let hasText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    vm.notifyTyping(in: conversationId, kind: "typing", active: hasText)
-                    if coord.editingTarget == nil {
-                        vm.saveDraft(text: newValue, replyToMessageId: coord.replyTarget?.id, for: conversationId)
+            #endif
+
+            if coord.isComposerFocused {
+                if hasNonEmptyDraft {
+                    Button {
+                        coord.submitTextOrEdit(vm: vm, conversationId: conversationId, conversation: conversation)
+                        coord.composerMeasuredHeight = 36
+                    } label: {
+                        Image(systemName: coord.editingTarget != nil
+                              ? "checkmark"
+                              : (coord.pendingScheduleDate != nil ? "clock.arrow.circlepath" : "arrow.up"))
+                            .font(.system(size: 15.5, weight: .black))
+                            .foregroundStyle(.white)
+                            .frame(width: 31, height: 31)
+                            .background(
+                                Circle().fill(
+                                    coord.pendingScheduleDate != nil && coord.editingTarget == nil
+                                        ? AnyShapeStyle(LinearGradient(colors: [ChatMePalette.starAmber, Color(chatMeHex: "#F97316")], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        : AnyShapeStyle(theme.bubbleGradient)
+                                )
+                            )
+                    }
+                    .padding(.trailing, 5)
+                    .padding(.bottom, 3)
+                    .contextMenu {
+                        ChatThreadSendButtonContextMenuItems(
+                            conversationId: conversationId,
+                            conversation: conversation,
+                            coord: coord
+                        )
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                }
+            } else {
+                if coord.editingTarget == nil && hasNonEmptyDraft {
+                    ChatThreadAiWritingMenuButton(coord: coord)
+                }
+
+                if coord.editingTarget == nil {
+                    Button {
+                        ChatMeHaptics.light()
+                        coord.activeSheet = .schedulePicker
+                    } label: {
+                        Image(systemName: coord.pendingScheduleDate != nil ? "clock.badge.checkmark.fill" : "calendar.badge.clock")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(coord.pendingScheduleDate != nil ? ChatMePalette.starAmber : accentColor.opacity(0.88))
+                            .padding(.bottom, 7)
                     }
                 }
 
-            if coord.editingTarget == nil && !coord.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ChatThreadAiWritingMenuButton(coord: coord)
-            }
-
-            if coord.editingTarget == nil {
                 Button {
-                    ChatMeHaptics.light()
-                    coord.activeSheet = .schedulePicker
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        coord.showingStickerTray.toggle()
+                    }
                 } label: {
-                    Image(systemName: coord.pendingScheduleDate != nil ? "clock.badge.checkmark.fill" : "calendar.badge.clock")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(coord.pendingScheduleDate != nil ? ChatMePalette.starAmber : accentColor.opacity(0.88))
+                    Image(systemName: coord.showingStickerTray ? "face.smiling.inverse" : "face.smiling")
+                        .font(.system(size: 19))
+                        .foregroundStyle(accentColor)
+                        .padding(.trailing, 9)
                         .padding(.bottom, 7)
                 }
             }
-
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                    coord.showingStickerTray.toggle()
-                }
-            } label: {
-                Image(systemName: coord.showingStickerTray ? "face.smiling.inverse" : "face.smiling")
-                    .font(.system(size: 19))
-                    .foregroundStyle(accentColor)
-                    .padding(.trailing, 9)
-                    .padding(.bottom, 7)
-            }
         }
+        .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(ChatMePalette.subtleFill(for: colorScheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(coord.isComposerFocused ? accentColor.opacity(0.42) : Color.clear, lineWidth: 1.2)
+                )
         )
     }
 }

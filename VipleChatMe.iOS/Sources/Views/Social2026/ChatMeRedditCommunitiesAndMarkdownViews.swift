@@ -547,6 +547,7 @@ public struct ChatMeSocialRedditPostCard: View {
 private enum CommunitiesHubModal: Identifiable {
     case createCommunity
     case createCustomFeed
+    case joinByCode
     case openCommunity(ChatMeCommunity)
     case openCustomFeed(ChatMeCustomFeed)
 
@@ -554,6 +555,7 @@ private enum CommunitiesHubModal: Identifiable {
         switch self {
         case .createCommunity: return "create_comm"
         case .createCustomFeed: return "create_cf"
+        case .joinByCode: return "join_code"
         case .openCommunity(let c): return "comm_\(c.id)"
         case .openCustomFeed(let f): return "cf_\(f.id)"
         }
@@ -570,34 +572,60 @@ public struct ChatMeCommunitiesSectionView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // En-tête + Création c/... & Custom Feed
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Communautés c/… & Custom Feeds")
-                        .font(.system(size: 17, weight: .heavy, design: .rounded))
-                    Text("Espaces thématiques façon Reddit : votes, flairs, Wiki, AMA, Megathreads & arborescence.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+            ChatMeActiveCommunityVoiceBar()
+
+            // En-tête + Création c/... & Code d'invitation
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Communautés c/… & Salons Vocaux")
+                            .font(.system(size: 17, weight: .heavy, design: .rounded))
+                        Text("Communautés publiques ou sur invitation, salons vocaux permanents, votes & Wiki.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
                 }
-                Spacer()
-                Menu {
-                    Button {
-                        modal = .createCommunity
+
+                HStack(spacing: 8) {
+                    Menu {
+                        Button {
+                            modal = .createCommunity
+                        } label: {
+                            Label("Créer une communauté (publique ou sur invitation)", systemImage: "plus.circle.fill")
+                        }
+                        Button {
+                            modal = .joinByCode
+                        } label: {
+                            Label("Rejoindre avec un code d'invitation", systemImage: "key.fill")
+                        }
+                        Button {
+                            modal = .createCustomFeed
+                        } label: {
+                            Label("Nouveau Custom Feed", systemImage: "rectangle.stack.badge.plus")
+                        }
                     } label: {
-                        Label("Créer une communauté c/…", systemImage: "plus.circle.fill")
+                        Label("Créer", systemImage: "plus")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
+                            .background(ChatMePalette.brandGradient, in: Capsule())
                     }
+
                     Button {
-                        modal = .createCustomFeed
+                        modal = .joinByCode
                     } label: {
-                        Label("Nouveau Custom Feed", systemImage: "rectangle.stack.badge.plus")
+                        Label("Code d'invitation", systemImage: "key.fill")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(ChatMePalette.electricBlue.opacity(0.14), in: Capsule())
                     }
-                } label: {
-                    Label("Créer", systemImage: "plus")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .background(ChatMePalette.brandGradient, in: Capsule())
+                    .buttonStyle(.plain)
+
+                    Spacer()
                 }
             }
             .padding(14)
@@ -650,6 +678,14 @@ public struct ChatMeCommunitiesSectionView: View {
                                 Text(comm.prefixedSlug)
                                     .font(.system(size: 15, weight: .heavy, design: .rounded))
                                     .foregroundStyle(Color(chatMeHex: comm.bannerHex))
+                                if comm.isPrivate {
+                                    Label("Sur invitation", systemImage: "lock.fill")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ChatMePalette.starAmber)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(ChatMePalette.starAmber.opacity(0.16)))
+                                }
                                 Text("· \(comm.title)")
                                     .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
@@ -659,7 +695,7 @@ public struct ChatMeCommunitiesSectionView: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
-                            Text("\(comm.membersCount) membre(s) · \(comm.postsCount) post(s)")
+                            Text("\(comm.membersCount) membre(s) · \(comm.postsCount) post(s) · 🔊 \(comm.voiceChannels.count) salon(s)")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ChatMePalette.aquaMint)
                         }
@@ -694,11 +730,22 @@ public struct ChatMeCommunitiesSectionView: View {
         .sheet(item: $modal) { route in
             switch route {
             case .createCommunity:
-                ChatMeCreateCommunitySheet()
-                    .environmentObject(vm)
+                ChatMeCreateCommunitySheet { created in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        modal = .openCommunity(created)
+                    }
+                }
+                .environmentObject(vm)
             case .createCustomFeed:
                 ChatMeCreateCustomFeedSheet()
                     .environmentObject(vm)
+            case .joinByCode:
+                ChatMeJoinCommunityByCodeSheet { joined in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        modal = .openCommunity(joined)
+                    }
+                }
+                .environmentObject(vm)
             case .openCommunity(let c):
                 ChatMeCommunityDetailSheet(initialCommunity: c)
                     .environmentObject(vm)
@@ -725,6 +772,7 @@ private enum CommunityDetailModal: Identifiable {
     case thread(ChatMeFeedPost)
     case profile(ChatMeUser)
     case editFlair
+    case createVoiceChannel
 
     var id: String {
         switch self {
@@ -732,6 +780,7 @@ private enum CommunityDetailModal: Identifiable {
         case .thread(let p): return "thr_\(p.id)"
         case .profile(let u): return "prof_\(u.id)"
         case .editFlair: return "edit_flair"
+        case .createVoiceChannel: return "create_voice"
         }
     }
 }
@@ -743,7 +792,7 @@ public struct ChatMeCommunityDetailSheet: View {
     public let initialCommunity: ChatMeCommunity
 
     @State private var posts: [ChatMeFeedPost] = []
-    @State private var selectedSection: String = "posts" // "posts" | "wiki" | "leaders" | "rules" | "mod"
+    @State private var selectedSection: String = "posts" // "posts" | "voice" | "wiki" | "leaders" | "rules" | "mod"
     @State private var sortMode: String = "hot"
     @State private var topWindow: String = "all"
     @State private var selectedFlair: String = ""
@@ -767,6 +816,11 @@ public struct ChatMeCommunityDetailSheet: View {
                     sectionTabsBar
 
                     if selectedSection == "posts" {
+                        ChatMeCommunityVoiceChannelsSection(
+                            community: comm,
+                            compactPreview: true,
+                            onCreateChannel: { modal = .createVoiceChannel }
+                        )
                         sortAndFlairBar
                         ForEach(posts) { post in
                             ChatMeSocialRedditPostCard(
@@ -778,6 +832,12 @@ public struct ChatMeCommunityDetailSheet: View {
                             )
                             .padding(.horizontal, 14)
                         }
+                    } else if selectedSection == "voice" {
+                        ChatMeCommunityVoiceChannelsSection(
+                            community: comm,
+                            compactPreview: false,
+                            onCreateChannel: { modal = .createVoiceChannel }
+                        )
                     } else if selectedSection == "wiki" {
                         communityWikiSection
                     } else if selectedSection == "leaders" {
@@ -831,6 +891,9 @@ public struct ChatMeCommunityDetailSheet: View {
                 case .editFlair:
                     ChatMeMemberFlairSheet(community: comm)
                         .environmentObject(vm)
+                case .createVoiceChannel:
+                    ChatMeCreateVoiceChannelSheet(community: comm)
+                        .environmentObject(vm)
                 }
             }
         }
@@ -871,16 +934,20 @@ public struct ChatMeCommunityDetailSheet: View {
                 .font(.system(size: 13))
                 .foregroundStyle(.white.opacity(0.92))
 
+            ChatMeCommunityInviteCodeBanner(community: comm)
+
             HStack(spacing: 10) {
-                Button {
-                    Task { _ = await vm.toggleJoinCommunity(communityId: comm.id) }
-                } label: {
-                    Text(comm.isJoined ? "✓ Membre" : "Rejoindre")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(Color.white, in: Capsule())
+                if !comm.isPrivate || comm.isJoined {
+                    Button {
+                        Task { _ = await vm.toggleJoinCommunity(communityId: comm.id) }
+                    } label: {
+                        Text(comm.isJoined ? "✓ Membre" : "Rejoindre")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7)
+                            .background(Color.white, in: Capsule())
+                    }
                 }
                 Button {
                     modal = .editFlair
@@ -909,6 +976,7 @@ public struct ChatMeCommunityDetailSheet: View {
             HStack(spacing: 8) {
                 ForEach([
                     ("posts", "Publications"),
+                    ("voice", "Salons vocaux 🔊 (\(comm.voiceChannels.count))"),
                     ("wiki", "Wiki 📚"),
                     ("leaders", "Top Contributeurs 🏆"),
                     ("rules", "Règles 📜"),
@@ -1786,6 +1854,8 @@ public struct ChatMeAdvancedPostComposerSheet: View {
 private struct ChatMeCreateCommunitySheet: View {
     @EnvironmentObject var vm: ChatMeViewModel
     @Environment(\.dismiss) private var dismiss
+    var onCreated: ((ChatMeCommunity) -> Void)? = nil
+
     @State private var slug: String = ""
     @State private var title: String = ""
     @State private var description: String = ""
@@ -1794,6 +1864,7 @@ private struct ChatMeCreateCommunitySheet: View {
     @State private var flairsRaw: String = "Discussion, Question, Mème, Aide, AMA"
     @State private var rulesRaw: String = "Respect et courtoisie envers tous les membres."
     @State private var allowAnonymous: Bool = true
+    @State private var isPrivate: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -1804,6 +1875,19 @@ private struct ChatMeCreateCommunitySheet: View {
                     TextField("Titre complet", text: $title)
                     TextField("Description", text: $description, axis: .vertical)
                 }
+
+                Section {
+                    Toggle(isOn: $isPrivate) {
+                        Label("Communauté sur invitation uniquement", systemImage: "key.fill")
+                    }
+                } header: {
+                    Text("Accès & Confidentialité")
+                } footer: {
+                    Text(isPrivate
+                         ? "Un code d'accès unique (ex : CM-7K9P2X) sera généré automatiquement. Seuls les membres disposant de ce code pourront rejoindre la communauté et accéder à ses salons vocaux et publications."
+                         : "Communauté publique : visible dans l'explorateur et ouverte à tous.")
+                }
+
                 Section("Apparence") {
                     Picker("Icône", selection: $emoji) {
                         ForEach(["🌟", "🎬", "🎵", "📚", "🎮", "🚀", "⚽", "🍳"], id: \.self) { e in
@@ -1834,8 +1918,19 @@ private struct ChatMeCreateCommunitySheet: View {
                         let fl = flairsRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
                         let ru = rulesRaw.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
                         Task {
-                            if await vm.createCommunity(slug: slug, title: title, description: description, iconEmoji: emoji, bannerHex: bannerHex, rules: ru, flairs: fl, allowAnonymous: allowAnonymous) != nil {
+                            if let created = await vm.createCommunity(
+                                slug: slug,
+                                title: title,
+                                description: description,
+                                iconEmoji: emoji,
+                                bannerHex: bannerHex,
+                                rules: ru,
+                                flairs: fl,
+                                allowAnonymous: allowAnonymous,
+                                isPrivate: isPrivate
+                            ) {
                                 dismiss()
+                                onCreated?(created)
                             }
                         }
                     }

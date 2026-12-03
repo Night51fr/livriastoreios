@@ -101,7 +101,11 @@ public enum ChatMePalette {
     }
 
     public static func incomingBubble(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(chatMeHex: "#16243E") : Color(chatMeHex: "#EBF0F9")
+        scheme == .dark ? Color(chatMeHex: "#243656") : Color(chatMeHex: "#D8E3F6")
+    }
+
+    public static func incomingBubbleStroke(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.18) : Color(chatMeHex: "#B6C8E5")
     }
 
     public static func primaryText(for scheme: ColorScheme) -> Color {

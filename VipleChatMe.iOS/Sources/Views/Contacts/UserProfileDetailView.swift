@@ -2,6 +2,14 @@ import SwiftUI
 
 // MARK: - Fiche Profil Complète Viple ID + ChatMe + Hub Gaming + Livria Social (`UserProfileDetailView.swift` • Swift 6)
 
+private enum UserProfileModalRoute: String, Identifiable {
+    case report
+    case customizer
+    case gamerHub
+
+    var id: String { rawValue }
+}
+
 public struct UserProfileDetailView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
     @Environment(\.colorScheme) private var colorScheme
@@ -13,8 +21,7 @@ public struct UserProfileDetailView: View {
     @State private var isLoadingFullProfile: Bool = true
     @State private var showingRemoveConfirm: Bool = false
     @State private var showingBlockConfirm: Bool = false
-    @State private var showingReportSheet: Bool = false
-    @State private var showingBentoEditor: Bool = false
+    @State private var activeProfileSheet: UserProfileModalRoute? = nil
 
     public init(initialUser: ChatMeUser) {
         self.initialUser = initialUser
@@ -41,7 +48,7 @@ public struct UserProfileDetailView: View {
                     ChatMeBentoShowcaseSection(
                         user: profile,
                         isMe: isMe,
-                        onEditBento: { showingBentoEditor = true }
+                        onEditBento: { activeProfileSheet = .customizer }
                     )
 
                     if hasPersonalizationInfo {
@@ -54,6 +61,8 @@ public struct UserProfileDetailView: View {
 
                     if let gaming = profile.gamerHub, gaming.hasProfile {
                         gamerHubSectionCard(gaming)
+                    } else if isMe {
+                        gamerHubOnboardingPromptCard
                     }
 
                     if let livria = profile.livriaSocial, livria.hasProfile {
@@ -70,6 +79,18 @@ public struct UserProfileDetailView: View {
         }
         .navigationTitle(isMe ? "Mon profil" : profile.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if isMe {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        activeProfileSheet = .customizer
+                    } label: {
+                        Label("Personnaliser", systemImage: "pencil")
+                            .font(.system(size: 14, weight: .bold))
+                    }
+                }
+            }
+        }
         .task(id: initialUser.id) {
             isLoadingFullProfile = true
             if let enriched = await vm.fetchFullUserProfile(userId: initialUser.id) {
@@ -100,16 +121,27 @@ public struct UserProfileDetailView: View {
         } message: {
             Text("Cette personne ne pourra plus vous envoyer de messages ni vous appeler sur ChatMe.")
         }
-        .sheet(isPresented: $showingReportSheet) {
-            ReportUserSheet(targetUser: profile)
-                .environmentObject(vm)
-        }
-        .sheet(isPresented: $showingBentoEditor) {
-            ChatMeBentoProfileEditorSheet()
-                .environmentObject(vm)
+        .sheet(item: $activeProfileSheet) { route in
+            switch route {
+            case .report:
+                ReportUserSheet(targetUser: profile)
+                    .environmentObject(vm)
+            case .customizer:
+                NavigationStack {
+                    ChatMeUnifiedProfileCustomizerView()
+                        .environmentObject(vm)
+                }
                 .onDisappear {
                     if isMe { profile = vm.me }
                 }
+            case .gamerHub:
+                CenelisGamerHubWizardAndEditorSheet { updated in
+                    if isMe {
+                        profile.gamerHub = updated
+                    }
+                }
+                .environmentObject(vm)
+            }
         }
     }
 
@@ -495,6 +527,49 @@ public struct UserProfileDetailView: View {
 
     // MARK: - Section Gaming (`Hub` & `Hub-RP` — Avatar strictement celui du Hub ou photo de profil !)
 
+    private var gamerHubOnboardingPromptCard: some View {
+        Button {
+            activeProfileSheet = .gamerHub
+        } label: {
+            HStack(spacing: 13) {
+                Image(systemName: "gamecontroller.fill")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(LinearGradient(colors: [ChatMePalette.violetPulse, ChatMePalette.electricBlue], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Créer mon profil Cenelis Games Hub")
+                        .font(.system(size: 15, weight: .black, design: .rounded))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                    Text("Choisissez votre pseudo joueur, vos plateformes et débloquez LisLife RP gratuitement.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(ChatMePalette.electricBlue)
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(ChatMePalette.cardBackground(for: colorScheme))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(ChatMePalette.violetPulse.opacity(0.28), lineWidth: 1.2)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private func gamerHubSectionCard(_ gaming: ChatMeGamerHubProfile) -> some View {
         let hubAvatarToDisplay = gaming.avatarUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? profile.avatarUrl
@@ -502,7 +577,7 @@ public struct UserProfileDetailView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Profil Gaming", systemImage: "gamecontroller.fill")
+                Label("Cenelis Games Hub", systemImage: "gamecontroller.fill")
                     .font(.system(size: 16, weight: .black, design: .rounded))
                     .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
                 Spacer()
@@ -513,6 +588,19 @@ public struct UserProfileDetailView: View {
                         .padding(.vertical, 4)
                         .background(Capsule().fill(ChatMePalette.onlineGreen.opacity(0.18)))
                         .foregroundStyle(ChatMePalette.onlineGreen)
+                }
+                if isMe {
+                    Button {
+                        activeProfileSheet = .gamerHub
+                    } label: {
+                        Label("Personnaliser", systemImage: "pencil")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(ChatMePalette.aquaMint.opacity(0.16)))
+                            .foregroundStyle(ChatMePalette.aquaMint)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -526,8 +614,18 @@ public struct UserProfileDetailView: View {
                 )
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(gaming.displayName.isEmpty ? profile.displayName : gaming.displayName)
-                        .font(.system(size: 16, weight: .bold))
+                    HStack(spacing: 6) {
+                        Text(gaming.displayName.isEmpty ? profile.displayName : gaming.displayName)
+                            .font(.system(size: 16, weight: .bold))
+                        if !gaming.playstyleTag.isEmpty {
+                            Text(gaming.playstyleTag)
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color(chatMeHex: gaming.bannerColor).opacity(0.18)))
+                                .foregroundStyle(Color(chatMeHex: gaming.bannerColor))
+                        }
+                    }
                     Text("@\(gaming.gamerHandle) · Niveau \(gaming.level) (\(gaming.xp) XP)")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(ChatMePalette.aquaMint)
@@ -538,6 +636,35 @@ public struct UserProfileDetailView: View {
                     }
                 }
                 Spacer()
+            }
+
+            if !gaming.gamerMotto.isEmpty {
+                Text("« \(gaming.gamerMotto) »")
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .italic()
+                    .foregroundStyle(.secondary)
+            }
+
+            if !gaming.platforms.isEmpty || !gaming.favoriteGames.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(gaming.platforms, id: \.self) { plat in
+                            Text("🎮 \(plat)")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.14)))
+                                .foregroundStyle(ChatMePalette.electricBlue)
+                        }
+                        ForEach(gaming.favoriteGames, id: \.self) { game in
+                            Text(game)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                        }
+                    }
+                }
             }
 
             if gaming.ownsLisLife || !gaming.dlcs.isEmpty {
@@ -769,7 +896,7 @@ public struct UserProfileDetailView: View {
             }
 
             Button(role: .destructive) {
-                showingReportSheet = true
+                activeProfileSheet = .report
             } label: {
                 HStack {
                     Image(systemName: "exclamationmark.bubble.fill")
