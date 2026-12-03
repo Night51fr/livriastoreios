@@ -1,6 +1,6 @@
 import Foundation
 #if canImport(ActivityKit)
-import ActivityKit
+@preconcurrency import ActivityKit
 
 // MARK: - Attributs Partagés Live Activities & Dynamic Island (`ChatMeLiveActivityAttributes` • iOS 18 / Swift 6)
 
@@ -33,8 +33,7 @@ public struct ChatMeLiveActivityAttributes: ActivityAttributes, Sendable {
 }
 #endif
 
-@MainActor
-public final class ChatMeLiveActivityManager {
+public final class ChatMeLiveActivityManager: Sendable {
     public static let shared = ChatMeLiveActivityManager()
 
     private init() {}
@@ -48,8 +47,12 @@ public final class ChatMeLiveActivityManager {
             progress: 1.0
         )
 
-        if let existing = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.attributes.kind == "call" }) {
-            Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
+        if let existingId = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.attributes.kind == "call" })?.id {
+            Task.detached {
+                if let target = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.id == existingId }) {
+                    await target.update(ActivityContent(state: state, staleDate: nil))
+                }
+            }
             return
         }
 
@@ -65,8 +68,15 @@ public final class ChatMeLiveActivityManager {
 
     public func endCallActivities() {
         #if canImport(ActivityKit)
-        for act in Activity<ChatMeLiveActivityAttributes>.activities where act.attributes.kind == "call" {
-            Task { await act.end(nil, dismissalPolicy: .immediate) }
+        let ids = Activity<ChatMeLiveActivityAttributes>.activities
+            .filter { $0.attributes.kind == "call" }
+            .map(\.id)
+        for targetId in ids {
+            Task.detached {
+                if let target = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.id == targetId }) {
+                    await target.end(nil, dismissalPolicy: .immediate)
+                }
+            }
         }
         #endif
     }
@@ -83,8 +93,12 @@ public final class ChatMeLiveActivityManager {
             progress: prog
         )
 
-        if let existing = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.attributes.kind == "delivery" }) {
-            Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
+        if let existingId = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.attributes.kind == "delivery" })?.id {
+            Task.detached {
+                if let target = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.id == existingId }) {
+                    await target.update(ActivityContent(state: state, staleDate: nil))
+                }
+            }
             return
         }
 
@@ -106,8 +120,12 @@ public final class ChatMeLiveActivityManager {
             statusBadge: "EN DIRECT",
             progress: 0.85
         )
-        if let existing = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.attributes.kind == "location" }) {
-            Task { await existing.update(ActivityContent(state: state, staleDate: nil)) }
+        if let existingId = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.attributes.kind == "location" })?.id {
+            Task.detached {
+                if let target = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.id == existingId }) {
+                    await target.update(ActivityContent(state: state, staleDate: nil))
+                }
+            }
             return
         }
         let attrs = ChatMeLiveActivityAttributes(
@@ -122,8 +140,15 @@ public final class ChatMeLiveActivityManager {
 
     public func endLocationActivities() {
         #if canImport(ActivityKit)
-        for act in Activity<ChatMeLiveActivityAttributes>.activities where act.attributes.kind == "location" {
-            Task { await act.end(nil, dismissalPolicy: .immediate) }
+        let ids = Activity<ChatMeLiveActivityAttributes>.activities
+            .filter { $0.attributes.kind == "location" }
+            .map(\.id)
+        for targetId in ids {
+            Task.detached {
+                if let target = Activity<ChatMeLiveActivityAttributes>.activities.first(where: { $0.id == targetId }) {
+                    await target.end(nil, dismissalPolicy: .immediate)
+                }
+            }
         }
         #endif
     }
