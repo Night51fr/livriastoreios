@@ -68,6 +68,11 @@ public final class ChatMeViewModel: ObservableObject {
     @Published public var conversations: [ChatMeConversation] = []
     @Published public var messagesByConversation: [Int: [ChatMeMessage]] = [:]
     @Published public var scheduledMessagesByConversation: [Int: [ChatMeScheduledMessage]] = [:]
+    @Published public var draftsByConversation: [Int: ChatMeConversationDraft] = [:]
+    @Published public var translationsByMessageId: [Int: ChatMeInlineTranslation] = [:]
+    @Published public var translatingMessageIds: Set<Int> = []
+
+    private static let persistedDraftsKey = "viple.chatme.conversationDrafts.v2"
     @Published public var contacts: [ChatMeUser] = []
     @Published public var incomingRequests: [ChatMeUser] = []
     @Published public var outgoingRequests: [ChatMeUser] = []
@@ -100,6 +105,7 @@ public final class ChatMeViewModel: ObservableObject {
     private let decoder = JSONDecoder()
 
     public init() {
+        loadPersistedDrafts()
         api.onRealtimeFrame = { [weak self] frame in
             self?.handleRealtimeFrame(frame)
         }
@@ -414,6 +420,8 @@ public final class ChatMeViewModel: ObservableObject {
         conversations = []
         messagesByConversation = [:]
         scheduledMessagesByConversation = [:]
+        translationsByMessageId = [:]
+        translatingMessageIds = []
         contacts = []
         incomingRequests = []
         outgoingRequests = []
@@ -1184,10 +1192,111 @@ public final class ChatMeViewModel: ObservableObject {
             if let msg = res.message {
                 appendOrReplaceMessage(msg, in: conversationId)
                 await refreshConversationHeader(conversationId)
+                Task {
+                    await ChatMeAudioEngine.shared.ensureTranscript(for: msg)
+                }
             }
         } catch {
             showToast(error.localizedDescription)
         }
+    }
+
+    // MARK: - Brouillons Persistés par Discussion & Traduction Instantanée
+
+    private func loadPersistedDrafts() {
+        guard let raw = UserDefaults.standard.data(forKey: Self.persistedDraftsKey),
+              let decoded = try? JSONDecoder().decode([String: ChatMeConversationDraft].self, from: raw) else {
+            return
+        }
+        var mapped: [Int: ChatMeConversationDraft] = [:]
+        for (k, v) in decoded {
+            if let id = Int(k), !v.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                mapped[id] = v
+            }
+        }
+        self.draftsByConversation = mapped
+    }
+
+    private func persistDraftsToDisk() {
+        var stringKeyed: [String: ChatMeConversationDraft] = [:]
+        for (k, v) in draftsByConversation where !v.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            stringKeyed["\(k)"] = v
+        }
+        if let encoded = try? JSONEncoder().encode(stringKeyed) {
+            UserDefaults.standard.set(encoded, forKey: Self.persistedDraftsKey)
+        }
+    }
+
+    public func draftText(for conversationId: Int) -> String {
+        draftsByConversation[conversationId]?.text ?? ""
+    }
+
+    public func draftReplyMessageId(for conversationId: Int) -> Int? {
+        draftsByConversation[conversationId]?.replyToMessageId
+    }
+
+    public func saveDraft(text: String, replyToMessageId: Int?, for conversationId: Int) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if draftsByConversation[conversationId] != nil {
+                draftsByConversation.removeValue(forKey: conversationId)
+                persistDraftsToDisk()
+            }
+        } else {
+            let entry = ChatMeConversationDraft(text: text, replyToMessageId: replyToMessageId, updatedAt: Date())
+            if draftsByConversation[conversationId]?.text != text || draftsByConversation[conversationId]?.replyToMessageId != replyToMessageId {
+                draftsByConversation[conversationId] = entry
+                persistDraftsToDisk()
+            }
+        }
+    }
+
+    public func clearDraft(for conversationId: Int) {
+        if draftsByConversation.removeValue(forKey: conversationId) != nil {
+            persistDraftsToDisk()
+        }
+    }
+
+    public func translateMessage(_ message: ChatMeMessage, targetLang: String = "fr") async {
+        let sourceText: String = {
+            if message.kind == "voice" {
+                let tr = ChatMeAudioEngine.shared.resolvedTranscript(for: message) ?? message.transcript
+                return tr.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        }()
+        guard !sourceText.isEmpty else {
+            showToast("Aucun texte à traduire dans ce message.")
+            return
+        }
+        guard !translatingMessageIds.contains(message.id) else { return }
+
+        translatingMessageIds.insert(message.id)
+        defer { translatingMessageIds.remove(message.id) }
+
+        do {
+            let res: ChatMeTranslateResponse = try await api.postJSON("/messages/translate", body: [
+                "text": sourceText,
+                "targetLang": targetLang,
+                "sourceLang": "auto"
+            ])
+            if res.ok, let translated = res.translatedText, !translated.isEmpty {
+                translationsByMessageId[message.id] = ChatMeInlineTranslation(
+                    translatedText: translated,
+                    detectedSourceLang: (res.detectedSourceLang ?? "auto").uppercased(),
+                    targetLang: (res.targetLang ?? targetLang).uppercased()
+                )
+                ChatMeHaptics.light()
+            } else {
+                showToast(res.error ?? "Traduction indisponible.")
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func hideTranslation(for messageId: Int) {
+        translationsByMessageId.removeValue(forKey: messageId)
     }
 
     public func sendPhotoOrVideo(
@@ -1257,21 +1366,55 @@ public final class ChatMeViewModel: ObservableObject {
         }
     }
 
-    public func sendLocation(latitude: Double, longitude: Double, label: String, in conversationId: Int) async {
+    public func sendLocation(
+        latitude: Double,
+        longitude: Double,
+        label: String,
+        addressText: String = "",
+        liveDurationMinutes: Int? = nil,
+        speedMps: Double = 0,
+        heading: Double = -1,
+        accuracy: Double = 15,
+        replyToId: Int? = nil,
+        in conversationId: Int
+    ) async {
+        var payload: [String: Any] = [
+            "kind": "location",
+            "body": label,
+            "latitude": latitude,
+            "longitude": longitude,
+            "locationLabel": label,
+            "addressText": addressText,
+            "speedMps": speedMps,
+            "heading": heading,
+            "accuracy": accuracy,
+            "clientMsgId": UUID().uuidString.lowercased()
+        ]
+        if let liveDurationMinutes, liveDurationMinutes > 0 {
+            payload["liveDurationMinutes"] = liveDurationMinutes
+        }
+        if let replyToId {
+            payload["replyToId"] = replyToId
+        }
         do {
-            let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: [
-                "kind": "location",
-                "body": label,
-                "latitude": latitude,
-                "longitude": longitude,
-                "locationLabel": label,
-                "clientMsgId": UUID().uuidString.lowercased()
-            ])
+            let res: ChatMeSingleMessageResponse = try await api.postJSON("/conversations/\(conversationId)/messages", body: payload)
             if let msg = res.message {
                 appendOrReplaceMessage(msg, in: conversationId)
                 await refreshConversationHeader(conversationId)
+                ChatMeHaptics.success()
             }
-        } catch {}
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func stopLiveLocation(messageId: Int, in conversationId: Int) async {
+        if let res: ChatMeSingleMessageResponse = try? await api.postJSON("/messages/\(messageId)/live-location/stop", body: [:]),
+           let updated = res.message {
+            appendOrReplaceMessage(updated, in: conversationId)
+            ChatMeHaptics.light()
+            showToast("Partage de position en direct arrêté")
+        }
     }
 
     public func sendSharedContact(_ contact: ChatMeUser, in conversationId: Int) async {
@@ -1427,7 +1570,10 @@ public final class ChatMeViewModel: ObservableObject {
         isMuted: Bool? = nil,
         isArchived: Bool? = nil,
         unreadOverride: Bool? = nil,
-        wallpaperUrl: String? = nil
+        wallpaperUrl: String? = nil,
+        wallpaperDimming: Double? = nil,
+        wallpaperBlur: Double? = nil,
+        fontScale: String? = nil
     ) async {
         var body: [String: Any] = [:]
         if let isPinned { body["isPinned"] = isPinned }
@@ -1435,6 +1581,9 @@ public final class ChatMeViewModel: ObservableObject {
         if let isArchived { body["isArchived"] = isArchived }
         if let unreadOverride { body["unreadOverride"] = unreadOverride }
         if let wallpaperUrl { body["wallpaperUrl"] = wallpaperUrl }
+        if let wallpaperDimming { body["wallpaperDimming"] = wallpaperDimming }
+        if let wallpaperBlur { body["wallpaperBlur"] = wallpaperBlur }
+        if let fontScale { body["fontScale"] = fontScale }
 
         if let env: ChatMeConversationEnvelope = try? await api.postJSON("/conversations/\(conv.id)/preferences", body: body),
            let updated = env.conversation {
@@ -1474,7 +1623,12 @@ public final class ChatMeViewModel: ObservableObject {
         mailRteEnabled: Bool? = nil,
         privateRteEnabled: Bool? = nil,
         pinnedMessageId: Int? = nil,
-        clearPinned: Bool = false
+        clearPinned: Bool = false,
+        bubbleStyle: String? = nil,
+        wallpaperPattern: String? = nil,
+        customPrimaryHex: String? = nil,
+        customSecondaryHex: String? = nil,
+        quickReactionEmoji: String? = nil
     ) async {
         var body: [String: Any] = ["clearPinned": clearPinned]
         if let title { body["title"] = title }
@@ -1484,6 +1638,11 @@ public final class ChatMeViewModel: ObservableObject {
         if let mailRteEnabled { body["mailRteEnabled"] = mailRteEnabled }
         if let privateRteEnabled { body["privateRteEnabled"] = privateRteEnabled }
         if let pinnedMessageId { body["pinnedMessageId"] = pinnedMessageId }
+        if let bubbleStyle { body["bubbleStyle"] = bubbleStyle }
+        if let wallpaperPattern { body["wallpaperPattern"] = wallpaperPattern }
+        if let customPrimaryHex { body["customPrimaryHex"] = customPrimaryHex }
+        if let customSecondaryHex { body["customSecondaryHex"] = customSecondaryHex }
+        if let quickReactionEmoji { body["quickReactionEmoji"] = quickReactionEmoji }
 
         if let env: ChatMeConversationEnvelope = try? await api.postJSON("/conversations/\(conversationId)/settings", body: body),
            let updated = env.conversation {
@@ -1510,16 +1669,27 @@ public final class ChatMeViewModel: ObservableObject {
         longitude: Double,
         accuracy: Double,
         label: String,
-        sharingEnabled: Bool
+        sharingEnabled: Bool,
+        liveDurationMinutes: Int? = nil,
+        speedMps: Double = 0,
+        heading: Double = -1,
+        addressText: String = ""
     ) async {
+        var body: [String: Any] = [
+            "latitude": latitude,
+            "longitude": longitude,
+            "accuracy": accuracy,
+            "label": label,
+            "sharingEnabled": sharingEnabled,
+            "speedMps": speedMps,
+            "heading": heading,
+            "addressText": addressText
+        ]
+        if let liveDurationMinutes {
+            body["liveDurationMinutes"] = liveDurationMinutes
+        }
         do {
-            let res: ChatMeFriendsMapResponse = try await api.postJSON("/location/update", body: [
-                "latitude": latitude,
-                "longitude": longitude,
-                "accuracy": accuracy,
-                "label": label,
-                "sharingEnabled": sharingEnabled
-            ])
+            let res: ChatMeFriendsMapResponse = try await api.postJSON("/location/update", body: body)
             if res.ok {
                 me.locationSharingEnabled = sharingEnabled
                 friendsLocations = res.friends

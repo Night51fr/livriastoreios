@@ -422,6 +422,14 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var avatarColor: String
     public var themeId: String
     public var wallpaperUrl: String
+    public var bubbleStyle: String
+    public var wallpaperPattern: String
+    public var customPrimaryHex: String
+    public var customSecondaryHex: String
+    public var quickReactionEmoji: String
+    public var wallpaperDimming: Double
+    public var wallpaperBlur: Double
+    public var fontScale: String
     public var disappearingSeconds: Int
     public var mailRteEnabled: Bool
     public var privateRteEnabled: Bool
@@ -446,6 +454,8 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, title, description, avatarUrl, avatarColor, themeId, wallpaperUrl
+        case bubbleStyle, wallpaperPattern, customPrimaryHex, customSecondaryHex, quickReactionEmoji
+        case wallpaperDimming, wallpaperBlur, fontScale
         case disappearingSeconds, mailRteEnabled, privateRteEnabled, pinnedMessageId, pinnedMessage, createdById
         case lastMessageAtUtc, lastMessagePreview, lastSenderId
         case myRole, isPinned, isMuted, isArchived, unreadCount, isOnline
@@ -462,6 +472,14 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
         avatarColor = try c.decodeIfPresent(String.self, forKey: .avatarColor) ?? "#1A66FF"
         themeId = try c.decodeIfPresent(String.self, forKey: .themeId) ?? "viple_cobalt"
         wallpaperUrl = try c.decodeIfPresent(String.self, forKey: .wallpaperUrl) ?? ""
+        bubbleStyle = try c.decodeIfPresent(String.self, forKey: .bubbleStyle) ?? "modern"
+        wallpaperPattern = try c.decodeIfPresent(String.self, forKey: .wallpaperPattern) ?? "none"
+        customPrimaryHex = try c.decodeIfPresent(String.self, forKey: .customPrimaryHex) ?? ""
+        customSecondaryHex = try c.decodeIfPresent(String.self, forKey: .customSecondaryHex) ?? ""
+        quickReactionEmoji = try c.decodeIfPresent(String.self, forKey: .quickReactionEmoji) ?? "❤️"
+        wallpaperDimming = try c.decodeIfPresent(Double.self, forKey: .wallpaperDimming) ?? 0.32
+        wallpaperBlur = try c.decodeIfPresent(Double.self, forKey: .wallpaperBlur) ?? 0
+        fontScale = try c.decodeIfPresent(String.self, forKey: .fontScale) ?? "normal"
         disappearingSeconds = try c.decodeIfPresent(Int.self, forKey: .disappearingSeconds) ?? 0
         mailRteEnabled = try c.decodeIfPresent(Bool.self, forKey: .mailRteEnabled) ?? false
         privateRteEnabled = try c.decodeIfPresent(Bool.self, forKey: .privateRteEnabled) ?? false
@@ -544,9 +562,15 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
     public var mediaSize: Int64
     public var durationSeconds: Double
     public var waveform: [Double]
+    public var transcript: String
     public var latitude: Double?
     public var longitude: Double?
     public var locationLabel: String
+    public var addressText: String
+    public var liveUntilUtc: String
+    public var isLiveLocationActive: Bool
+    public var speedMps: Double
+    public var heading: Double
     public var poll: ChatMePollData?
     public var sharedContact: ChatMeSharedContact?
     public var replyTo: ChatMeReplyQuote?
@@ -567,7 +591,8 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, conversationId, senderId, senderName, senderHandle, senderAvatarUrl, senderAvatarColor
         case clientMsgId, kind, body, mediaUrl, mediaName, mediaMime, mediaSize
-        case durationSeconds, waveform, latitude, longitude, locationLabel
+        case durationSeconds, waveform, transcript
+        case latitude, longitude, locationLabel, addressText, liveUntilUtc, isLiveLocationActive, speedMps, heading
         case poll, sharedContact, replyTo, forwardedFromName
         case isMailRteEncrypted, isPrivateRte, privateRteEnvelopeJson, mrteId, mrteVerified, mrteContainerUrl
         case editedAtUtc, deletedForEveryone, isStarred, receiptState, reactions, createdAtUtc
@@ -591,9 +616,15 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
         mediaSize = try c.decodeIfPresent(Int64.self, forKey: .mediaSize) ?? 0
         durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 0
         waveform = try c.decodeIfPresent([Double].self, forKey: .waveform) ?? []
+        transcript = try c.decodeIfPresent(String.self, forKey: .transcript) ?? ""
         latitude = try c.decodeIfPresent(Double.self, forKey: .latitude)
         longitude = try c.decodeIfPresent(Double.self, forKey: .longitude)
         locationLabel = try c.decodeIfPresent(String.self, forKey: .locationLabel) ?? ""
+        addressText = try c.decodeIfPresent(String.self, forKey: .addressText) ?? ""
+        liveUntilUtc = try c.decodeIfPresent(String.self, forKey: .liveUntilUtc) ?? ""
+        isLiveLocationActive = try c.decodeIfPresent(Bool.self, forKey: .isLiveLocationActive) ?? false
+        speedMps = try c.decodeIfPresent(Double.self, forKey: .speedMps) ?? 0
+        heading = try c.decodeIfPresent(Double.self, forKey: .heading) ?? -1
         poll = try c.decodeIfPresent(ChatMePollData.self, forKey: .poll)
         sharedContact = try c.decodeIfPresent(ChatMeSharedContact.self, forKey: .sharedContact)
         replyTo = try c.decodeIfPresent(ChatMeReplyQuote.self, forKey: .replyTo)
@@ -809,6 +840,61 @@ public struct ChatMeFriendLocationPin: Codable, Identifiable, Hashable, Sendable
     public var accuracy: Double
     public var label: String
     public var updatedAtUtc: String
+    public var liveUntilUtc: String
+    public var speedMps: Double
+    public var heading: Double
+    public var addressText: String
+
+    enum CodingKeys: String, CodingKey {
+        case user, latitude, longitude, accuracy, label, updatedAtUtc
+        case liveUntilUtc, speedMps, heading, addressText
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        user = try c.decodeIfPresent(ChatMeUser.self, forKey: .user) ?? ChatMeUser()
+        latitude = try c.decodeIfPresent(Double.self, forKey: .latitude) ?? 48.8566
+        longitude = try c.decodeIfPresent(Double.self, forKey: .longitude) ?? 2.3522
+        accuracy = try c.decodeIfPresent(Double.self, forKey: .accuracy) ?? 20
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        updatedAtUtc = try c.decodeIfPresent(String.self, forKey: .updatedAtUtc) ?? ""
+        liveUntilUtc = try c.decodeIfPresent(String.self, forKey: .liveUntilUtc) ?? ""
+        speedMps = try c.decodeIfPresent(Double.self, forKey: .speedMps) ?? 0
+        heading = try c.decodeIfPresent(Double.self, forKey: .heading) ?? -1
+        addressText = try c.decodeIfPresent(String.self, forKey: .addressText) ?? ""
+    }
+}
+
+public struct ChatMeConversationDraft: Codable, Hashable, Sendable {
+    public var text: String
+    public var replyToMessageId: Int?
+    public var updatedAt: Date
+
+    public init(text: String, replyToMessageId: Int? = nil, updatedAt: Date = Date()) {
+        self.text = text
+        self.replyToMessageId = replyToMessageId
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct ChatMeInlineTranslation: Codable, Hashable, Sendable {
+    public var translatedText: String
+    public var detectedSourceLang: String
+    public var targetLang: String
+
+    public init(translatedText: String, detectedSourceLang: String, targetLang: String) {
+        self.translatedText = translatedText
+        self.detectedSourceLang = detectedSourceLang
+        self.targetLang = targetLang
+    }
+}
+
+public struct ChatMeTranslateResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var translatedText: String?
+    public var detectedSourceLang: String?
+    public var targetLang: String?
 }
 
 public struct ChatMeGifItem: Codable, Identifiable, Hashable, Sendable {

@@ -443,10 +443,19 @@ public struct ConversationsListView: View {
                 }
 
                 HStack(spacing: 6) {
+                    let savedDraft = vm.draftText(for: conv.id).trimmingCharacters(in: .whitespacesAndNewlines)
                     if let typing = typingFirst {
                         Text(typing.kind == "voice" ? "🎙️ Enregistre un vocal…" : "✍️ En train d'écrire…")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(ChatMePalette.aquaMint)
+                            .lineLimit(1)
+                    } else if !savedDraft.isEmpty {
+                        Text("Brouillon :")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(ChatMePalette.dangerRed)
+                        Text(savedDraft)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
                             .lineLimit(1)
                     } else {
                         if conv.lastSenderId == vm.me.id {

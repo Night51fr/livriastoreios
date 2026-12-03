@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>2026.12.2</string>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>14</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -30,6 +30,8 @@
 	<string>Viple ChatMe utilise l'appareil photo pour vos appels vidéo, vos photos dans les discussions et vos Stories.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Viple ChatMe utilise le microphone pour enregistrer vos messages vocaux et passer vos appels audio et vidéo.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Viple ChatMe transcrit automatiquement vos messages vocaux en texte afin que vous puissiez les lire instantanément.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Viple ChatMe accède à votre photothèque pour envoyer vos photos, vidéos et Stories et choisir votre photo de profil.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

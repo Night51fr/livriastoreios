@@ -47,11 +47,30 @@ public struct ChatMeThemePreset: Identifiable, Hashable, Codable, Sendable {
         ChatMeThemePreset(id: "whatsapp_emerald", name: "Émeraude Pure", primaryHex: "#00A884", secondaryHex: "#10B981", bgTintHex: "#0A241E", icon: "leaf.fill"),
         ChatMeThemePreset(id: "cyber_violet", name: "Néon Cosmique", primaryHex: "#7C4DFF", secondaryHex: "#D946EF", bgTintHex: "#1B1035", icon: "sparkles"),
         ChatMeThemePreset(id: "ocean_midnight", name: "Océan Minuit", primaryHex: "#0284C7", secondaryHex: "#38BDF8", bgTintHex: "#082032", icon: "water.waves"),
-        ChatMeThemePreset(id: "rose_boreal", name: "Velours Corail", primaryHex: "#F43F5E", secondaryHex: "#FB7185", bgTintHex: "#2B0F1C", icon: "heart.circle.fill")
+        ChatMeThemePreset(id: "rose_boreal", name: "Velours Corail", primaryHex: "#F43F5E", secondaryHex: "#FB7185", bgTintHex: "#2B0F1C", icon: "heart.circle.fill"),
+        ChatMeThemePreset(id: "solar_gold", name: "Or Solaire", primaryHex: "#D97706", secondaryHex: "#FBBF24", bgTintHex: "#291A07", icon: "sun.max.fill"),
+        ChatMeThemePreset(id: "tokyo_sakura", name: "Sakura Tokyo", primaryHex: "#EC4899", secondaryHex: "#A855F7", bgTintHex: "#28102A", icon: "camera.macro"),
+        ChatMeThemePreset(id: "nordic_pine", name: "Forêt Boréale", primaryHex: "#059669", secondaryHex: "#34D399", bgTintHex: "#07221B", icon: "tree.fill"),
+        ChatMeThemePreset(id: "frosted_lavender", name: "Lavande Givré", primaryHex: "#6366F1", secondaryHex: "#A5B4FC", bgTintHex: "#131633", icon: "moon.stars.fill"),
+        ChatMeThemePreset(id: "obsidian_luxe", name: "Obsidienne Luxe", primaryHex: "#334155", secondaryHex: "#64748B", bgTintHex: "#0B0F17", icon: "diamond.fill"),
+        ChatMeThemePreset(id: "tropical_lagoon", name: "Lagune Tropicale", primaryHex: "#0891B2", secondaryHex: "#2DD4BF", bgTintHex: "#06252B", icon: "drop.fill")
     ]
 
-    public static func resolve(_ id: String) -> ChatMeThemePreset {
-        defaults.first(where: { $0.id == id }) ?? defaults[0]
+    public static func resolve(_ id: String, customPrimaryHex: String = "", customSecondaryHex: String = "") -> ChatMeThemePreset {
+        let base = defaults.first(where: { $0.id == id }) ?? defaults[0]
+        let cp = customPrimaryHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cs = customSecondaryHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cp.count >= 6 {
+            return ChatMeThemePreset(
+                id: "custom_\(id)",
+                name: "Sur-mesure",
+                primaryHex: cp,
+                secondaryHex: cs.count >= 6 ? cs : cp,
+                bgTintHex: base.bgTintHex,
+                icon: "paintpalette.fill"
+            )
+        }
+        return base
     }
 }
 
@@ -131,6 +150,141 @@ public extension Color {
             blue: Double(b) / 255.0,
             opacity: Double(a) / 255.0
         )
+    }
+
+    func toChatMeHexString() -> String {
+        #if canImport(UIKit)
+        let ui = UIColor(self)
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        if ui.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            let ri = Int(max(0, min(255, (r * 255).rounded())))
+            let gi = Int(max(0, min(255, (g * 255).rounded())))
+            let bi = Int(max(0, min(255, (b * 255).rounded())))
+            return String(format: "#%02X%02X%02X", ri, gi, bi)
+        }
+        #endif
+        return "#1A66FF"
+    }
+}
+
+// MARK: - Motifs d'Ambiance Vectoriels pour les Discussions (Studio Thèmes)
+
+public struct ChatMeWallpaperPatternOverlay: View {
+    public let pattern: String
+    public let primaryColor: Color
+    public let secondaryColor: Color
+
+    public init(pattern: String, primaryColor: Color, secondaryColor: Color) {
+        self.pattern = pattern
+        self.primaryColor = primaryColor
+        self.secondaryColor = secondaryColor
+    }
+
+    public var body: some View {
+        switch pattern {
+        case "aurora":
+            GeometryReader { geo in
+                ZStack {
+                    Circle()
+                        .fill(primaryColor.opacity(0.26))
+                        .frame(width: geo.size.width * 0.85, height: geo.size.width * 0.85)
+                        .blur(radius: 48)
+                        .offset(x: -geo.size.width * 0.22, y: -geo.size.height * 0.18)
+                    Circle()
+                        .fill(secondaryColor.opacity(0.24))
+                        .frame(width: geo.size.width * 0.8, height: geo.size.width * 0.8)
+                        .blur(radius: 52)
+                        .offset(x: geo.size.width * 0.25, y: geo.size.height * 0.24)
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .allowsHitTesting(false)
+
+        case "constellation":
+            Canvas { context, size in
+                let cols = max(4, Int(size.width / 72))
+                let rows = max(5, Int(size.height / 72))
+                var pts: [CGPoint] = []
+                for r in 0...rows {
+                    for c in 0...cols {
+                        let jitterX = CGFloat(((r * 37 + c * 19) % 28) - 14)
+                        let jitterY = CGFloat(((r * 23 + c * 41) % 28) - 14)
+                        let pt = CGPoint(
+                            x: CGFloat(c) * 72 + jitterX,
+                            y: CGFloat(r) * 72 + jitterY
+                        )
+                        pts.append(pt)
+                        let starRect = CGRect(x: pt.x - 2.2, y: pt.y - 2.2, width: 4.4, height: 4.4)
+                        context.fill(Path(ellipseIn: starRect), with: .color(primaryColor.opacity(0.26)))
+                    }
+                }
+                for i in stride(from: 0, to: max(0, pts.count - 2), by: 2) {
+                    var line = Path()
+                    line.move(to: pts[i])
+                    line.addLine(to: pts[i + 1])
+                    context.stroke(line, with: .color(secondaryColor.opacity(0.11)), lineWidth: 0.9)
+                }
+            }
+            .allowsHitTesting(false)
+
+        case "cybergrid":
+            Canvas { context, size in
+                let step: CGFloat = 38
+                var path = Path()
+                var x: CGFloat = 0
+                while x <= size.width {
+                    path.move(to: CGPoint(x: x, y: 0))
+                    path.addLine(to: CGPoint(x: x, y: size.height))
+                    x += step
+                }
+                var y: CGFloat = 0
+                while y <= size.height {
+                    path.move(to: CGPoint(x: 0, y: y))
+                    path.addLine(to: CGPoint(x: size.width, y: y))
+                    y += step
+                }
+                context.stroke(path, with: .color(primaryColor.opacity(0.12)), lineWidth: 0.8)
+            }
+            .allowsHitTesting(false)
+
+        case "bubbles":
+            Canvas { context, size in
+                for i in 0..<18 {
+                    let radius = CGFloat(14 + (i * 11) % 34)
+                    let px = CGFloat((i * 83 + 29) % Int(max(120, size.width)))
+                    let py = CGFloat((i * 127 + 41) % Int(max(160, size.height)))
+                    let rect = CGRect(x: px - radius, y: py - radius, width: radius * 2, height: radius * 2)
+                    let col = (i % 2 == 0) ? primaryColor.opacity(0.13) : secondaryColor.opacity(0.12)
+                    context.fill(Path(ellipseIn: rect), with: .color(col))
+                }
+            }
+            .allowsHitTesting(false)
+
+        case "hearts":
+            Canvas { context, size in
+                let stepX: CGFloat = 68
+                let stepY: CGFloat = 68
+                let cols = Int(size.width / stepX) + 1
+                let rows = Int(size.height / stepY) + 1
+                for r in 0...rows {
+                    for c in 0...cols {
+                        let offset: CGFloat = (r % 2 == 0) ? 0 : stepX * 0.5
+                        let pt = CGPoint(x: CGFloat(c) * stepX + offset, y: CGFloat(r) * stepY)
+                        let txt = Text(Image(systemName: "heart.fill"))
+                            .font(.system(size: 11))
+                            .foregroundStyle((r + c) % 2 == 0 ? primaryColor.opacity(0.14) : secondaryColor.opacity(0.14))
+                        context.draw(txt, at: pt)
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+
+        default:
+            EmptyView()
+        }
     }
 }
 

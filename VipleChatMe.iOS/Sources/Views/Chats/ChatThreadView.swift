@@ -1,5 +1,7 @@
 import SwiftUI
 import PhotosUI
+import MapKit
+import CoreLocation
 import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
@@ -35,8 +37,15 @@ public struct ChatThreadView: View {
     @State private var showingSchedulePickerSheet: Bool = false
     @State private var showingScheduledQueueSheet: Bool = false
     @State private var editingScheduledTarget: ChatMeScheduledMessage? = nil
+    @State private var showingLiveLocationSheet: Bool = false
+    @State private var showingThemeStudioSheet: Bool = false
 
-    private let quickReactions = ["❤️", "😂", "😮", "😢", "😡", "👍"]
+    private var quickReactions: [String] {
+        let fav = conversation?.quickReactionEmoji.trimmingCharacters(in: .whitespacesAndNewlines) ?? "❤️"
+        let base = ["❤️", "😂", "😮", "😢", "😡", "👍"]
+        if fav.isEmpty || base.first == fav { return base }
+        return [fav] + base.filter { $0 != fav }
+    }
     private let quickStickers = ["🔥", "🚀", "🎉", "💎", "⚡", "🥳", "🤝", "💯", "🫶", "🌟", "🙌", "😎"]
 
     public init(conversationId: Int) {
@@ -48,7 +57,11 @@ public struct ChatThreadView: View {
     }
 
     private var activeTheme: ChatMeThemePreset {
-        ChatMeThemePreset.resolve(conversation?.themeId ?? "viple_cobalt")
+        ChatMeThemePreset.resolve(
+            conversation?.themeId ?? "viple_cobalt",
+            customPrimaryHex: conversation?.customPrimaryHex ?? "",
+            customSecondaryHex: conversation?.customSecondaryHex ?? ""
+        )
     }
 
     private var messages: [ChatMeMessage] {
@@ -88,7 +101,11 @@ public struct ChatThreadView: View {
                                     isMine: msg.senderId == vm.me.id,
                                     isGroup: conversation?.isGroup ?? false,
                                     theme: activeTheme,
+                                    bubbleStyle: conversation?.bubbleStyle ?? "modern",
+                                    fontScale: conversation?.fontScale ?? "normal",
                                     quickReactions: quickReactions,
+                                    inlineTranslation: vm.translationsByMessageId[msg.id],
+                                    isTranslating: vm.translatingMessageIds.contains(msg.id),
                                     onReply: { replyTarget = msg },
                                     onReact: { emoji in
                                         Task { await vm.toggleReaction(messageId: msg.id, emoji: emoji, in: conversationId) }
@@ -120,11 +137,20 @@ public struct ChatThreadView: View {
                                     onInspectMrte: {
                                         mrteInspectorTarget = msg
                                     },
+                                    onTranslate: { targetLang in
+                                        Task { await vm.translateMessage(msg, targetLang: targetLang) }
+                                    },
+                                    onHideTranslation: {
+                                        vm.hideTranslation(for: msg.id)
+                                    },
+                                    onStopLiveLocation: {
+                                        Task { await vm.stopLiveLocation(messageId: msg.id, in: conversationId) }
+                                    },
                                     onTapImage: { url in
                                         fullScreenImageURL = url
                                     },
                                     onTapLocation: { lat, lon in
-                                        if let mapURL = URL(string: "http://maps.apple.com/?ll=\(lat),\(lon)&q=Position") {
+                                        if let mapURL = URL(string: "http://maps.apple.com/?daddr=\(lat),\(lon)&dirflg=d&q=Position") {
                                             openURL(mapURL)
                                         }
                                     }
@@ -243,11 +269,29 @@ public struct ChatThreadView: View {
         }
         .onAppear {
             vm.activeOpenConversationId = conversationId
+            if editingTarget == nil && draftText.isEmpty {
+                let saved = vm.draftText(for: conversationId)
+                if !saved.isEmpty {
+                    draftText = saved
+                }
+                if let savedReplyId = vm.draftReplyMessageId(for: conversationId),
+                   let found = messages.first(where: { $0.id == savedReplyId }) {
+                    replyTarget = found
+                }
+            }
         }
         .task(id: conversationId) {
             vm.activeOpenConversationId = conversationId
+            if editingTarget == nil {
+                draftText = vm.draftText(for: conversationId)
+            }
             ChatMeAPIClient.shared.ensureWebSocketConnected()
             await vm.loadMessages(for: conversationId)
+            if editingTarget == nil, replyTarget == nil,
+               let savedReplyId = vm.draftReplyMessageId(for: conversationId),
+               let found = (vm.messagesByConversation[conversationId] ?? []).first(where: { $0.id == savedReplyId }) {
+                replyTarget = found
+            }
 
             // Boucle temps réel légère (toutes les 2,5 s tant qu'on est dans la discussion/le canal au premier plan)
             // afin que tout nouveau message envoyé apparaisse instantanément sans jamais avoir à quitter la conversation.
@@ -265,12 +309,23 @@ public struct ChatThreadView: View {
             Task { await vm.pollOpenConversationMessages(for: conversationId) }
         }
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active && editingTarget == nil {
+                vm.saveDraft(text: draftText, replyToMessageId: replyTarget?.id, for: conversationId)
+            }
             if newPhase == .active && vm.activeOpenConversationId == conversationId {
                 ChatMeAPIClient.shared.ensureWebSocketConnected()
                 Task { await vm.pollOpenConversationMessages(for: conversationId) }
             }
         }
+        .onChange(of: replyTarget?.id) { _, newReplyId in
+            if editingTarget == nil {
+                vm.saveDraft(text: draftText, replyToMessageId: newReplyId, for: conversationId)
+            }
+        }
         .onDisappear {
+            if editingTarget == nil {
+                vm.saveDraft(text: draftText, replyToMessageId: replyTarget?.id, for: conversationId)
+            }
             if vm.activeOpenConversationId == conversationId {
                 vm.activeOpenConversationId = nil
             }
@@ -359,6 +414,16 @@ public struct ChatThreadView: View {
         .sheet(item: $editingScheduledTarget) { schedItem in
             EditScheduledMessageSheet(item: schedItem)
                 .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingLiveLocationSheet) {
+            LiveLocationShareSheet(conversationId: conversationId, replyToId: replyTarget?.id)
+                .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingThemeStudioSheet) {
+            if let conv = conversation {
+                ConversationThemeStudioSheet(conversation: conv)
+                    .environmentObject(vm)
+            }
         }
         .fullScreenCover(isPresented: Binding(
             get: { fullScreenImageURL != nil },
@@ -487,13 +552,17 @@ public struct ChatThreadView: View {
     // MARK: - Fond (avec Photo d'Arrière-Plan Personnalisée) & Bandeau Cenelis MailRTE
 
     private var backgroundLayer: some View {
-        GeometryReader { geo in
+        let dim = conversation?.wallpaperDimming ?? 0.32
+        let blurVal = conversation?.wallpaperBlur ?? 0
+        let pattern = conversation?.wallpaperPattern ?? "none"
+
+        return GeometryReader { geo in
             ZStack {
                 ChatMePalette.screenBackground(for: colorScheme)
                 if colorScheme == .dark {
-                    activeTheme.tintBackgroundColor.opacity(0.42)
+                    activeTheme.tintBackgroundColor.opacity(0.46)
                 } else {
-                    activeTheme.primaryColor.opacity(0.04)
+                    activeTheme.primaryColor.opacity(0.05)
                 }
 
                 if let wp = conversation?.wallpaperUrl, !wp.isEmpty,
@@ -503,12 +572,20 @@ public struct ChatThreadView: View {
                             img.resizable()
                                 .scaledToFill()
                                 .frame(width: geo.size.width, height: geo.size.height)
+                                .blur(radius: blurVal)
                                 .clipped()
-                                .overlay(
-                                    Color.black.opacity(colorScheme == .dark ? 0.38 : 0.16)
-                                )
                         }
                     }
+                }
+
+                ChatMeWallpaperPatternOverlay(
+                    pattern: pattern,
+                    primaryColor: activeTheme.primaryColor,
+                    secondaryColor: activeTheme.secondaryColor
+                )
+
+                if (conversation?.wallpaperUrl.isEmpty == false) || pattern != "none" {
+                    Color.black.opacity(dim * (colorScheme == .dark ? 1.0 : 0.45))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -908,22 +985,21 @@ public struct ChatThreadView: View {
                 }
 
                 Button {
-                    Task {
-                        await vm.sendLocation(
-                            latitude: 48.8566,
-                            longitude: 2.3522,
-                            label: "Position actuelle partagée",
-                            in: conversationId
-                        )
-                    }
+                    showingLiveLocationSheet = true
                 } label: {
-                    Label("Partager ma position", systemImage: "location.fill")
+                    Label("Partager ma position en direct…", systemImage: "location.fill.viewfinder")
                 }
 
                 Button {
                     showingShareContactPicker = true
                 } label: {
                     Label("Partager un contact", systemImage: "person.crop.rectangle.fill")
+                }
+
+                Button {
+                    showingThemeStudioSheet = true
+                } label: {
+                    Label("Studio Thèmes & Apparence…", systemImage: "paintpalette.fill")
                 }
 
                 if vm.canUsePrivateRte {
@@ -978,6 +1054,9 @@ public struct ChatThreadView: View {
                     .onChange(of: draftText) { _, newValue in
                         let hasText = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         vm.notifyTyping(in: conversationId, kind: "typing", active: hasText)
+                        if editingTarget == nil {
+                            vm.saveDraft(text: newValue, replyToMessageId: replyTarget?.id, for: conversationId)
+                        }
                     }
 
                 if editingTarget == nil {
@@ -1042,6 +1121,17 @@ public struct ChatThreadView: View {
                     }
                 }
             } else {
+                let quickEm = conversation?.quickReactionEmoji.isEmpty == false ? (conversation?.quickReactionEmoji ?? "❤️") : "❤️"
+                Button {
+                    ChatMeHaptics.light()
+                    Task { await vm.sendSticker(quickEm, in: conversationId) }
+                } label: {
+                    Text(quickEm)
+                        .font(.system(size: 21))
+                        .frame(width: 34, height: 38)
+                }
+                .buttonStyle(.plain)
+
                 Button {
                     Task {
                         let started = await audio.startRecording()
@@ -1083,6 +1173,7 @@ public struct ChatThreadView: View {
             draftText = ""
             replyTarget = nil
             pendingScheduleDate = nil
+            vm.clearDraft(for: conversationId)
             Task {
                 _ = await vm.scheduleText(
                     text,
@@ -1098,6 +1189,7 @@ public struct ChatThreadView: View {
             draftText = ""
             replyTarget = nil
             pendingScheduleDate = nil
+            vm.clearDraft(for: conversationId)
             Task { await vm.sendText(text, in: conversationId, replyToId: replyId, usePrivateRte: usePrte) }
         }
     }
@@ -1113,7 +1205,11 @@ private struct MessageBubbleRow: View {
     let isMine: Bool
     let isGroup: Bool
     let theme: ChatMeThemePreset
+    let bubbleStyle: String
+    let fontScale: String
     let quickReactions: [String]
+    let inlineTranslation: ChatMeInlineTranslation?
+    let isTranslating: Bool
     let onReply: () -> Void
     let onReact: (String) -> Void
     let onVotePoll: (String) -> Void
@@ -1123,11 +1219,41 @@ private struct MessageBubbleRow: View {
     let onPin: () -> Void
     let onForward: () -> Void
     let onInspectMrte: () -> Void
+    let onTranslate: (String) -> Void
+    let onHideTranslation: () -> Void
+    let onStopLiveLocation: () -> Void
     let onTapImage: (URL) -> Void
     let onTapLocation: (Double, Double) -> Void
 
     @State private var swipeOffset: CGFloat = 0
     @State private var showHorizontalReactionsBar: Bool = false
+    @State private var isTranscriptExpanded: Bool = true
+
+    private var resolvedCornerRadius: CGFloat {
+        switch bubbleStyle {
+        case "capsule": return 26
+        case "minimal": return 10
+        case "glass": return 20
+        default: return 19
+        }
+    }
+
+    private var resolvedFontSize: CGFloat {
+        switch fontScale {
+        case "compact": return 14
+        case "large": return 17.5
+        default: return 15.5
+        }
+    }
+
+    private var canTranslateMessage: Bool {
+        guard !message.deletedForEveryone else { return false }
+        if message.kind == "voice" {
+            let tr = audio.resolvedTranscript(for: message) ?? message.transcript
+            return !tr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return !message.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && message.kind != "sticker"
+    }
 
     private var horizontalReactionPickerBar: some View {
         HStack(spacing: 10) {
@@ -1245,6 +1371,33 @@ private struct MessageBubbleRow: View {
                                 .controlGroupStyle(.compactMenu)
 
                                 Section("Actions") {
+                                    if canTranslateMessage {
+                                        Button {
+                                            onTranslate("fr")
+                                        } label: {
+                                            Label("Traduire instantanément", systemImage: "character.bubble.fill")
+                                        }
+
+                                        Menu {
+                                            ForEach([
+                                                ("fr", "Français 🇫🇷"),
+                                                ("en", "Anglais 🇬🇧"),
+                                                ("es", "Espagnol 🇪🇸"),
+                                                ("de", "Allemand 🇩🇪"),
+                                                ("it", "Italien 🇮🇹"),
+                                                ("pt", "Portugais 🇵🇹"),
+                                                ("ar", "Arabe 🇸🇦"),
+                                                ("ja", "Japonais 🇯🇵")
+                                            ], id: \.0) { lang in
+                                                Button(lang.1) {
+                                                    onTranslate(lang.0)
+                                                }
+                                            }
+                                        } label: {
+                                            Label("Traduire vers une langue…", systemImage: "globe")
+                                        }
+                                    }
+
                                     Button {
                                         withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
                                             showHorizontalReactionsBar = true
@@ -1454,24 +1607,7 @@ private struct MessageBubbleRow: View {
                     }
 
                 case "location":
-                    Button {
-                        if let lat = message.latitude, let lon = message.longitude {
-                            onTapLocation(lat, lon)
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "map.fill")
-                                .font(.system(size: 22))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(message.locationLabel.isEmpty ? "Position partagée" : message.locationLabel)
-                                    .font(.system(size: 14.5, weight: .bold))
-                                Text("Ouvrir dans Plans →")
-                                    .font(.system(size: 12))
-                                    .opacity(0.85)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
+                    locationBubbleContent
 
                 case "contact":
                     if let c = message.sharedContact {
@@ -1489,58 +1625,293 @@ private struct MessageBubbleRow: View {
 
                 default:
                     Text(message.body)
-                        .font(.system(size: 15.5))
+                        .font(.system(size: resolvedFontSize))
                         .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if isTranslating && !message.deletedForEveryone {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .scaleEffect(0.75)
+                            .tint(isMine ? .white : theme.primaryColor)
+                        Text("Traduction instantanée…")
+                            .font(.system(size: 12, weight: .semibold))
+                            .opacity(0.88)
+                    }
+                    .padding(.top, 2)
+                } else if let tr = inlineTranslation, !message.deletedForEveryone {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 10.5, weight: .bold))
+                            Text("Traduit (\(tr.detectedSourceLang) → \(tr.targetLang))")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                            Spacer(minLength: 6)
+                            Button {
+                                onHideTranslation()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12.5))
+                                    .opacity(0.8)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .opacity(0.88)
+
+                        Text(tr.translatedText)
+                            .font(.system(size: max(13.5, resolvedFontSize - 1)))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(isMine ? Color.black.opacity(0.22) : theme.primaryColor.opacity(0.1))
+                    )
                 }
             }
             .foregroundStyle(isMine ? Color.white : ChatMePalette.primaryText(for: colorScheme))
             .padding(.horizontal, 13)
             .padding(.vertical, 9)
             .background(
-                RoundedRectangle(cornerRadius: 19, style: .continuous)
-                    .fill(isMine ? AnyShapeStyle(theme.bubbleGradient) : AnyShapeStyle(ChatMePalette.incomingBubble(for: colorScheme)))
+                RoundedRectangle(cornerRadius: resolvedCornerRadius, style: .continuous)
+                    .fill(
+                        isMine
+                            ? AnyShapeStyle(theme.bubbleGradient.opacity(bubbleStyle == "glass" ? 0.80 : 1.0))
+                            : (bubbleStyle == "glass"
+                                ? AnyShapeStyle(.ultraThinMaterial)
+                                : AnyShapeStyle(ChatMePalette.incomingBubble(for: colorScheme)))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: resolvedCornerRadius, style: .continuous)
+                            .stroke(
+                                bubbleStyle == "glass" ? Color.white.opacity(0.28) : Color.clear,
+                                lineWidth: 1
+                            )
+                    )
             )
         }
+    }
+
+    @ViewBuilder
+    private var locationBubbleContent: some View {
+        let lat = message.latitude ?? 48.8566
+        let lon = message.longitude ?? 2.3522
+        let coord = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        let region = MKCoordinateRegion(
+            center: coord,
+            span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
+        )
+
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topLeading) {
+                Map(initialPosition: .region(region)) {
+                    Annotation(message.senderName, coordinate: coord) {
+                        ChatMeAvatarView(
+                            name: message.senderName,
+                            avatarUrl: message.senderAvatarUrl,
+                            colorHex: message.senderAvatarColor,
+                            size: 34,
+                            isOnline: message.isLiveLocationActive
+                        )
+                        .padding(2)
+                        .background(Circle().fill(Color.white))
+                        .shadow(radius: 4)
+                    }
+                }
+                .allowsHitTesting(false)
+                .frame(width: 232, height: 132)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+                if message.isLiveLocationActive {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(ChatMePalette.onlineGreen)
+                            .frame(width: 7, height: 7)
+                        Text("EN DIRECT")
+                            .font(.system(size: 10, weight: .black, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.black.opacity(0.72)))
+                    .padding(8)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message.locationLabel.isEmpty ? "Position partagée" : message.locationLabel)
+                    .font(.system(size: 14.5, weight: .bold))
+                if !message.addressText.isEmpty {
+                    Text(message.addressText)
+                        .font(.system(size: 12))
+                        .opacity(0.88)
+                        .lineLimit(2)
+                }
+                if message.isLiveLocationActive {
+                    let untilLabel = ChatMeDateFormatter.messageClockTime(from: message.liveUntilUtc)
+                    let speedSuffix = message.speedMps > 1.0 ? " · \(Int((message.speedMps * 3.6).rounded())) km/h" : ""
+                    Text("Jusqu'à \(untilLabel)\(speedSuffix)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .opacity(0.88)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    onTapLocation(lat, lon)
+                } label: {
+                    Label("Itinéraire Plans", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(isMine ? Color.white.opacity(0.22) : theme.primaryColor.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+
+                if isMine && message.isLiveLocationActive {
+                    Button {
+                        onStopLiveLocation()
+                    } label: {
+                        Text("Arrêter")
+                            .font(.system(size: 12, weight: .bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(ChatMePalette.dangerRed.opacity(0.88)))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(width: 232, alignment: .leading)
     }
 
     private var voiceNoteContent: some View {
         let isThisPlaying = audio.playingMessageId == message.id && audio.isPlayingAudio
         let prog = audio.playingMessageId == message.id ? audio.playbackProgress : 0.0
+        let transcriptText = audio.resolvedTranscript(for: message)
+        let isTranscribing = audio.transcribingMessageIds.contains(message.id)
 
-        return HStack(spacing: 10) {
-            Button {
-                Task { await audio.togglePlayback(for: message) }
-            } label: {
-                Image(systemName: isThisPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(isMine ? theme.primaryColor : .white)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(isMine ? Color.white : theme.primaryColor))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    Task { await audio.togglePlayback(for: message) }
+                } label: {
+                    Image(systemName: isThisPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(isMine ? theme.primaryColor : .white)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(isMine ? Color.white : theme.primaryColor))
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    ChatMeWaveformBarsView(
+                        samples: message.waveform,
+                        progress: prog,
+                        activeColor: isMine ? .white : theme.primaryColor,
+                        inactiveColor: isMine ? .white.opacity(0.38) : theme.primaryColor.opacity(0.32)
+                    )
+
+                    HStack(spacing: 8) {
+                        Text(ChatMeDateFormatter.durationLabel(seconds: message.durationSeconds))
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .opacity(0.84)
+
+                        Spacer(minLength: 4)
+
+                        // Sélecteur direct de vitesse x1 / x1,5 / x2
+                        HStack(spacing: 3) {
+                            ForEach(ChatMeAudioEngine.supportedRates, id: \.self) { rate in
+                                let selected = abs(audio.playbackRate - rate) < 0.08
+                                Button {
+                                    audio.setPlaybackRate(rate)
+                                } label: {
+                                    Text(ChatMeAudioEngine.formatRateLabel(rate))
+                                        .font(.system(size: 10.5, weight: .black, design: .rounded))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(
+                                            Capsule().fill(
+                                                selected
+                                                    ? (isMine ? Color.white : theme.primaryColor)
+                                                    : Color.black.opacity(0.18)
+                                            )
+                                        )
+                                        .foregroundStyle(
+                                            selected
+                                                ? (isMine ? theme.primaryColor : Color.white)
+                                                : (isMine ? Color.white.opacity(0.9) : ChatMePalette.primaryText(for: colorScheme))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
             }
-            .buttonStyle(.plain)
 
-            VStack(alignment: .leading, spacing: 4) {
-                ChatMeWaveformBarsView(
-                    samples: message.waveform,
-                    progress: prog,
-                    activeColor: isMine ? .white : theme.primaryColor,
-                    inactiveColor: isMine ? .white.opacity(0.38) : theme.primaryColor.opacity(0.32)
+            // Bloc de transcription automatique
+            if isTranscribing {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .scaleEffect(0.72)
+                        .tint(isMine ? .white : theme.primaryColor)
+                    Text("Transcription automatique…")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .opacity(0.85)
+                }
+                .padding(.top, 1)
+            } else if let tr = transcriptText, !tr.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isTranscriptExpanded.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "waveform.and.mic")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("Transcription")
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                            Spacer(minLength: 4)
+                            Image(systemName: isTranscriptExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                        }
+                        .opacity(0.84)
+                    }
+                    .buttonStyle(.plain)
+
+                    if isTranscriptExpanded {
+                        Text("« \(tr) »")
+                            .font(.system(size: 13.5))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .opacity(0.95)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isMine ? Color.black.opacity(0.18) : Color.primary.opacity(0.06))
                 )
-                Text(ChatMeDateFormatter.durationLabel(seconds: message.durationSeconds))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .opacity(0.82)
+            } else {
+                Button {
+                    Task { await audio.ensureTranscript(for: message, forceRetry: true) }
+                } label: {
+                    Label("Transcrire ce message vocal", systemImage: "text.quote")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .opacity(0.85)
+                }
+                .buttonStyle(.plain)
             }
-
-            Button {
-                audio.cyclePlaybackRate()
-            } label: {
-                Text(String(format: "%.1gx", audio.playbackRate))
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.black.opacity(0.2)))
-            }
-            .buttonStyle(.plain)
+        }
+        .frame(minWidth: 215)
+        .task(id: message.id) {
+            await audio.ensureTranscript(for: message)
         }
     }
 

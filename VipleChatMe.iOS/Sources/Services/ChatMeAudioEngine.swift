@@ -1,12 +1,50 @@
 import Foundation
 import AVFoundation
+import Speech
 import Combine
 
-// MARK: - Moteur Audio Natif « Messages Vocaux .m4a & Lecture Vitesse 1x/1.5x/2x » (`ChatMeAudioEngine.swift` • Swift 6)
+// MARK: - Moteur Audio Natif « Messages Vocaux .m4a, Vitesse x1 / x1,5 / x2 & Transcription Automatique » (`ChatMeAudioEngine.swift` • Swift 6)
+
+private final class SpeechContinuationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var resumed = false
+    private let continuation: CheckedContinuation<String?, Never>
+    var latestBestText: String = ""
+
+    init(_ continuation: CheckedContinuation<String?, Never>) {
+        self.continuation = continuation
+    }
+
+    func updatePartial(_ text: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if !text.isEmpty {
+            latestBestText = text
+        }
+    }
+
+    func finish(_ finalValue: String?) {
+        lock.lock()
+        if resumed {
+            lock.unlock()
+            return
+        }
+        resumed = true
+        let fallback = latestBestText
+        lock.unlock()
+        let chosen = (finalValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? finalValue
+            : (fallback.isEmpty ? nil : fallback)
+        continuation.resume(returning: chosen)
+    }
+}
 
 @MainActor
 public final class ChatMeAudioEngine: NSObject, ObservableObject {
     public static let shared = ChatMeAudioEngine()
+
+    public static let supportedRates: [Float] = [1.0, 1.5, 2.0]
+    private static let savedRateKey = "viple.chatme.voice.playbackRate.v1"
 
     @Published public private(set) var isRecording: Bool = false
     @Published public private(set) var recordingElapsed: TimeInterval = 0
@@ -16,6 +54,10 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
     @Published public private(set) var isPlayingAudio: Bool = false
     @Published public private(set) var playbackProgress: Double = 0
     @Published public private(set) var playbackRate: Float = 1.0
+
+    @Published public private(set) var transcriptsByMessageId: [Int: String] = [:]
+    @Published public private(set) var transcribingMessageIds: Set<Int> = []
+    private var attemptedTranscriptionIds: Set<Int> = []
 
     private var recorder: AVAudioRecorder?
     private var currentRecordingURL: URL?
@@ -27,6 +69,20 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
 
     public override init() {
         super.init()
+        let stored = UserDefaults.standard.float(forKey: Self.savedRateKey)
+        if stored == 1.0 || stored == 1.5 || stored == 2.0 {
+            self.playbackRate = stored
+        }
+    }
+
+    public static func formatRateLabel(_ rate: Float) -> String {
+        if abs(rate - 1.5) < 0.1 { return "x1,5" }
+        if abs(rate - 2.0) < 0.1 { return "x2" }
+        return "x1"
+    }
+
+    public var playbackRateLabel: String {
+        Self.formatRateLabel(playbackRate)
     }
 
     // MARK: - 1. Enregistrement Vocal AAC `.m4a` (AVAudioSession sans API dépréciée)
@@ -140,7 +196,23 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         return (data, duration, capturedWave)
     }
 
-    // MARK: - 2. Lecture de Message Vocal avec Vitesse `1x / 1.5x / 2x`
+    // MARK: - 2. Lecture de Message Vocal avec Choix Direct `x1 / x1,5 / x2`
+
+    private func resolveOrDownloadVoiceFile(for message: ChatMeMessage) async throws -> URL {
+        guard let remoteURL = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) else {
+            throw URLError(.badURL)
+        }
+        if let cached = cachedAudioFiles[remoteURL.absoluteString],
+           FileManager.default.fileExists(atPath: cached.path) {
+            return cached
+        }
+        let data = try await ChatMeAPIClient.shared.downloadRawData(from: remoteURL)
+        let dst = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chatme_play_\(message.id).m4a")
+        try data.write(to: dst, options: .atomic)
+        cachedAudioFiles[remoteURL.absoluteString] = dst
+        return dst
+    }
 
     public func togglePlayback(for message: ChatMeMessage) async {
         if playingMessageId == message.id {
@@ -159,21 +231,9 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         }
 
         stopPlayback()
-        guard let remoteURL = ChatMeAPIClient.shared.resolveMediaURL(message.mediaUrl) else { return }
 
         do {
-            let localFileURL: URL
-            if let cached = cachedAudioFiles[remoteURL.absoluteString],
-               FileManager.default.fileExists(atPath: cached.path) {
-                localFileURL = cached
-            } else {
-                let data = try await ChatMeAPIClient.shared.downloadRawData(from: remoteURL)
-                let dst = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("chatme_play_\(message.id).m4a")
-                try data.write(to: dst, options: .atomic)
-                cachedAudioFiles[remoteURL.absoluteString] = dst
-                localFileURL = dst
-            }
+            let localFileURL = try await resolveOrDownloadVoiceFile(for: message)
 
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
@@ -209,6 +269,23 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         }
     }
 
+    public func setPlaybackRate(_ rate: Float) {
+        let clamped: Float
+        if abs(rate - 1.5) < 0.2 {
+            clamped = 1.5
+        } else if rate >= 1.8 {
+            clamped = 2.0
+        } else {
+            clamped = 1.0
+        }
+        playbackRate = clamped
+        UserDefaults.standard.set(clamped, forKey: Self.savedRateKey)
+        if let p = player {
+            p.rate = clamped
+        }
+        ChatMeHaptics.light()
+    }
+
     public func cyclePlaybackRate() {
         let next: Float
         if playbackRate < 1.25 {
@@ -218,11 +295,125 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         } else {
             next = 1.0
         }
-        playbackRate = next
-        if let p = player {
-            p.rate = next
+        setPlaybackRate(next)
+    }
+
+    // MARK: - 3. Transcription Vocale Automatique (`SFSpeechRecognizer` + Persistance Serveur)
+
+    public func resolvedTranscript(for message: ChatMeMessage) -> String? {
+        if !message.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return message.transcript
         }
-        ChatMeHaptics.light()
+        if let local = transcriptsByMessageId[message.id], !local.isEmpty {
+            return local
+        }
+        return nil
+    }
+
+    public func ensureTranscript(for message: ChatMeMessage, forceRetry: Bool = false) async {
+        guard message.kind == "voice", !message.deletedForEveryone else { return }
+        if !message.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            transcriptsByMessageId[message.id] = message.transcript
+            return
+        }
+        if !forceRetry {
+            if transcriptsByMessageId[message.id] != nil || attemptedTranscriptionIds.contains(message.id) {
+                return
+            }
+        }
+        guard !transcribingMessageIds.contains(message.id) else { return }
+
+        attemptedTranscriptionIds.insert(message.id)
+        transcribingMessageIds.insert(message.id)
+        defer { transcribingMessageIds.remove(message.id) }
+
+        let authStatus = await Self.requestSpeechAuthorizationIfNeeded()
+        guard authStatus == .authorized else { return }
+
+        guard let localURL = try? await resolveOrDownloadVoiceFile(for: message) else { return }
+
+        // Essayer Français puis langue de l'appareil puis Anglais
+        let candidateLocales = Array(NSOrderedSet(array: [
+            "fr-FR",
+            Locale.current.identifier,
+            "en-US"
+        ]).compactMap { $0 as? String })
+
+        for locId in candidateLocales {
+            if let text = await Self.recognizeSpeechInFile(url: localURL, localeIdentifier: locId),
+               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.transcriptsByMessageId[message.id] = clean
+                await ChatMeAPIClient.shared.postFireAndForget(
+                    "/messages/\(message.id)/transcript",
+                    body: ["transcript": clean]
+                )
+                return
+            }
+        }
+    }
+
+    public func transcribeVoiceData(_ data: Data) async -> String? {
+        guard !data.isEmpty else { return nil }
+        let authStatus = await Self.requestSpeechAuthorizationIfNeeded()
+        guard authStatus == .authorized else { return nil }
+
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chatme_transcribe_\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard (try? data.write(to: tmp, options: .atomic)) != nil else { return nil }
+
+        if let fr = await Self.recognizeSpeechInFile(url: tmp, localeIdentifier: "fr-FR"), !fr.isEmpty {
+            return fr
+        }
+        return await Self.recognizeSpeechInFile(url: tmp, localeIdentifier: Locale.current.identifier)
+    }
+
+    nonisolated private static func requestSpeechAuthorizationIfNeeded() async -> SFSpeechRecognizerAuthorizationStatus {
+        let current = SFSpeechRecognizer.authorizationStatus()
+        if current != .notDetermined {
+            return current
+        }
+        return await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+    }
+
+    nonisolated private static func recognizeSpeechInFile(url: URL, localeIdentifier: String) async -> String? {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)),
+              recognizer.isAvailable else {
+            return nil
+        }
+
+        let req = SFSpeechURLRecognitionRequest(url: url)
+        req.shouldReportPartialResults = true
+        if #available(iOS 16.0, *) {
+            req.addsPunctuation = true
+        }
+
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            let box = SpeechContinuationBox(continuation)
+            let task = recognizer.recognitionTask(with: req) { result, error in
+                if let result {
+                    let formatted = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    box.updatePartial(formatted)
+                    if result.isFinal {
+                        box.finish(formatted)
+                        return
+                    }
+                }
+                if error != nil {
+                    box.finish(nil)
+                }
+            }
+
+            DispatchQueue.global().asyncAfter(deadline: .now() + 14.0) {
+                task.cancel()
+                box.finish(nil)
+            }
+        }
     }
 
     public func stopPlayback() {
