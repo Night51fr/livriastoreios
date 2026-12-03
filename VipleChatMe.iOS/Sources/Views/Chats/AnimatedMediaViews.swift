@@ -263,40 +263,12 @@ public struct GifPickerSheet: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(activeGifs) { gif in
-                    let displayRaw = gif.previewUrl.isEmpty ? gif.url : gif.previewUrl
-                    if let gifURL = ChatMeAPIClient.shared.resolveMediaURL(displayRaw) {
-                        Button {
-                            Task {
-                                await vm.sendCatalogGif(gif, in: conversationId, replyToId: replyToId)
-                                dismiss()
-                            }
-                        } label: {
-                            ZStack(alignment: .bottomLeading) {
-                                #if canImport(UIKit)
-                                AnimatedGIFView(url: gifURL)
-                                    .frame(height: 128)
-                                #else
-                                AsyncImage(url: gifURL)
-                                    .frame(height: 128)
-                                #endif
-
-                                LinearGradient(
-                                    colors: [.clear, .black.opacity(0.65)],
-                                    startPoint: .center,
-                                    endPoint: .bottom
-                                )
-
-                                Text(gif.title)
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                    .padding(8)
-                            }
-                            .frame(height: 128)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    GifPickerTileView(
+                        gif: gif,
+                        conversationId: conversationId,
+                        replyToId: replyToId,
+                        onDismiss: { dismiss() }
+                    )
                 }
             }
             .padding(.horizontal, 14)
@@ -366,6 +338,52 @@ public struct GifPickerSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+private struct GifPickerTileView: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+
+    let gif: ChatMeGifItem
+    let conversationId: Int
+    let replyToId: Int?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        let displayRaw = gif.previewUrl.isEmpty ? gif.url : gif.previewUrl
+        if let gifURL = ChatMeAPIClient.shared.resolveMediaURL(displayRaw) {
+            Button {
+                Task {
+                    await vm.sendCatalogGif(gif, in: conversationId, replyToId: replyToId)
+                    onDismiss()
+                }
+            } label: {
+                ZStack(alignment: .bottomLeading) {
+                    #if canImport(UIKit)
+                    AnimatedGIFView(url: gifURL)
+                        .frame(height: 128)
+                    #else
+                    AsyncImage(url: gifURL)
+                        .frame(height: 128)
+                    #endif
+
+                    LinearGradient(
+                        colors: [.clear, .black.opacity(0.65)],
+                        startPoint: .center,
+                        endPoint: .bottom
+                    )
+
+                    Text(gif.title)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(8)
+                }
+                .frame(height: 128)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
     }
 }
 
