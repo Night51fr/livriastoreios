@@ -135,12 +135,11 @@ public struct UserProfileDetailView: View {
                     if isMe { profile = vm.me }
                 }
             case .gamerHub:
-                CenelisGamerHubWizardAndEditorSheet { updated in
-                    if isMe {
-                        profile.gamerHub = updated
+                CenelisGamerHubWizardAndEditorSheet()
+                    .environmentObject(vm)
+                    .onDisappear {
+                        if isMe { profile = vm.me }
                     }
-                }
-                .environmentObject(vm)
             }
         }
     }

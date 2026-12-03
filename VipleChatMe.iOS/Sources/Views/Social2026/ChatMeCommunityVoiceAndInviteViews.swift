@@ -38,7 +38,7 @@ public struct ChatMeActiveCommunityVoiceBar: View {
                 Spacer(minLength: 4)
 
                 Button {
-                    visio.toggleMute()
+                    visio.updateMediaState(muted: !visio.isMuted, videoEnabled: false, frontCamera: true)
                     ChatMeHaptics.light()
                 } label: {
                     Image(systemName: visio.isMuted ? "mic.slash.fill" : "mic.fill")
@@ -52,7 +52,7 @@ public struct ChatMeActiveCommunityVoiceBar: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    visio.toggleSpeaker()
+                    visio.setSpeaker(!visio.isSpeakerOn)
                     ChatMeHaptics.light()
                 } label: {
                     Image(systemName: visio.isSpeakerOn ? "speaker.wave.3.fill" : "speaker.wave.1.fill")
@@ -356,7 +356,7 @@ private struct ChatMeCommunityVoiceChannelRow: View {
                 )
         )
         .contextMenu {
-            if community.isModerator || channel.createdByUserId == vm.me.id {
+            if community.isModerator || channel.createdById == vm.me.id {
                 Button(role: .destructive) {
                     Task { await vm.deleteCommunityVoiceChannel(communityId: community.id, channelId: channel.id) }
                 } label: {
@@ -491,7 +491,7 @@ public struct ChatMeJoinCommunityByCodeSheet: View {
                     Button {
                         isJoining = true
                         Task {
-                            let joined = await vm.joinCommunityByInviteCode(code: code)
+                            let joined = await vm.joinCommunityByInviteCode(code)
                             isJoining = false
                             if let joined {
                                 dismiss()
