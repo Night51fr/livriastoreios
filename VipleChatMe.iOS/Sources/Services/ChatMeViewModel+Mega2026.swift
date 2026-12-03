@@ -491,6 +491,14 @@ extension ChatMeViewModel {
                 self.activeCall = call
                 self.activeCallElapsedSeconds = 0
                 ChatMeHaptics.medium()
+                ChatMeVisioCallEngine.shared.connectIfNeeded(
+                    for: call,
+                    muted: false,
+                    speakerOn: true,
+                    videoEnabled: isVideo,
+                    frontCamera: true
+                )
+                promoteActiveCallToConnected()
                 ChatMeLiveActivityManager.shared.startOrUpdateCallActivity(
                     peerName: call.peer?.displayName ?? "Appel de groupe",
                     isVideo: isVideo,

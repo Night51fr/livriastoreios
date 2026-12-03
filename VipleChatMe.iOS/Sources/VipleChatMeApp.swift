@@ -37,10 +37,17 @@ public final class VipleChatMeAppDelegate: NSObject, UIApplicationDelegate {
             Task { @MainActor in
                 if let callStatus, (callStatus == "ended" || callStatus == "declined" || callStatus == "missed") {
                     ChatMeCallTonePlayer.shared.stop()
+                    ChatMeVisioCallEngine.shared.disconnect()
                     ChatMeCallKitManager.shared.endCall(callId: callId, remoteEnded: true)
                     if ChatMeViewModel.shared.activeCall?.id == callId {
                         ChatMeViewModel.shared.activeCall = nil
+                        ChatMeViewModel.shared.isActiveCallMinimizedPiP = false
                     }
+                    completionHandler(.newData)
+                    return
+                }
+                if callStatus == "connected" && ChatMeViewModel.shared.activeCall?.id == callId {
+                    ChatMeViewModel.shared.promoteActiveCallToConnected()
                     completionHandler(.newData)
                     return
                 }

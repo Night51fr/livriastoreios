@@ -6,16 +6,73 @@ import UIKit
 #endif
 
 // MARK: - Intégration Native iOS CallKit + PushKit VoIP (`ChatMeCallKitManager.swift` • Swift 6)
-// Affiche le vrai écran d'appel plein écran iOS même lorsque l'iPhone est verrouillé (comme Snapchat / WhatsApp / FaceTime).
+// Gère l'écran d'appel natif iOS (écran verrouillé & bannière) et respecte strictement le cycle de vie AVAudioSession imposé par CallKit.
+
+private final class CallKitAudioRoutingBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isVideoByUuid: [UUID: Bool] = [:]
+    private var activeFlag: Bool = false
+    private var activeCount: Int = 0
+
+    func register(uuid: UUID, isVideo: Bool) {
+        lock.lock()
+        isVideoByUuid[uuid] = isVideo
+        activeCount = isVideoByUuid.count
+        lock.unlock()
+    }
+
+    func unregister(uuid: UUID) {
+        lock.lock()
+        isVideoByUuid.removeValue(forKey: uuid)
+        activeCount = isVideoByUuid.count
+        if activeCount == 0 { activeFlag = false }
+        lock.unlock()
+    }
+
+    func clearAll() {
+        lock.lock()
+        isVideoByUuid.removeAll()
+        activeCount = 0
+        activeFlag = false
+        lock.unlock()
+    }
+
+    func isVideo(for uuid: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isVideoByUuid[uuid] ?? false
+    }
+
+    func setAudioSessionActive(_ active: Bool) {
+        lock.lock()
+        activeFlag = active
+        lock.unlock()
+    }
+
+    var isAudioSessionActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeFlag
+    }
+
+    var hasAnyCallKitCall: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeCount > 0
+    }
+}
 
 @MainActor
 public final class ChatMeCallKitManager: NSObject {
     public static let shared = ChatMeCallKitManager()
+    nonisolated private static let routingBox = CallKitAudioRoutingBox()
 
     public var onAnswerCallFromSystem: (@MainActor (String) -> Void)?
     public var onEndOrDeclineCallFromSystem: (@MainActor (String, Bool) -> Void)?
     public var onMuteToggledFromSystem: (@MainActor (String, Bool) -> Void)?
     public var onAudioSessionActivated: (@MainActor () -> Void)?
+
+    public private(set) var isCallKitAudioActive: Bool = false
 
     private let provider: CXProvider
     private let callController = CXCallController()
@@ -23,6 +80,7 @@ public final class ChatMeCallKitManager: NSObject {
     private var callIdByUuid: [UUID: String] = [:]
     private var incomingPendingAnswerCallIds: Set<String> = []
     private var callKitRingingCallIds: Set<String> = []
+    private var answeredInAppCallIds: Set<String> = []
     private var ringingMonitorTasks: [String: Task<Void, Never>] = [:]
 
     private override init() {
@@ -43,12 +101,35 @@ public final class ChatMeCallKitManager: NSObject {
         self.provider.setDelegate(self, queue: .main)
     }
 
+    nonisolated public static var isAudioSessionCurrentlyActive: Bool {
+        routingBox.isAudioSessionActive
+    }
+
+    nonisolated public static var hasActiveManagedCall: Bool {
+        routingBox.hasAnyCallKitCall
+    }
+
     public func isCallKitHandlingRingtone(for callId: String) -> Bool {
         callKitRingingCallIds.contains(callId)
     }
 
+    public func hasCallKitCall(for callId: String) -> Bool {
+        uuidByCallId[callId] != nil
+    }
+
+    /// Configure AVAudioSession AVANT action.fulfill() sans appeler setActive(true), conformément aux exigences Apple CallKit.
+    nonisolated public static func configureAudioSessionForCallKit(defaultToSpeaker: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        var options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP]
+        if defaultToSpeaker {
+            options.insert(.defaultToSpeaker)
+        }
+        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+        try? session.setPreferredSampleRate(48_000)
+        try? session.setPreferredIOBufferDuration(0.02)
+    }
+
     /// Appelé de manière synchrone dès la réception d'un Push VoIP PushKit (écran verrouillé ou app fermée).
-    /// Respecte l'obligation stricte d'Apple d'appeler `reportNewIncomingCall` avant la fin du callback PushKit.
     public func reportIncomingVoipPush(
         payload: [AnyHashable: Any],
         completion: @escaping @Sendable () -> Void
@@ -66,7 +147,7 @@ public final class ChatMeCallKitManager: NSObject {
         let callerAvatar = (payload["callerAvatarUrl"] as? String) ?? ""
         let isVideo = (payload["isVideo"] as? Bool)
             ?? ((payload["isVideo"] as? Int) == 1)
-            ?? ((payload["isVideo"] as? String) == "true")
+            || ((payload["isVideo"] as? String) == "true")
         let roomCode = (payload["visioRoomCode"] as? String) ?? ""
         let relayUrl = (payload["visioRelayWsUrl"] as? String)
             ?? (roomCode.isEmpty ? "" : "wss://chatme.viplenetwork.com/ws/visio?room=\(roomCode)&mode=\(isVideo ? "video" : "audio")")
@@ -97,9 +178,11 @@ public final class ChatMeCallKitManager: NSObject {
 
         if ChatMeViewModel.shared.activeCall == nil || ChatMeViewModel.shared.activeCall?.id == callId {
             ChatMeViewModel.shared.activeCall = callRecord
+            ChatMeViewModel.shared.startCallStateSyncLoop(for: callId)
         }
 
         if let existingUuid = uuidByCallId[callId] {
+            Self.routingBox.register(uuid: existingUuid, isVideo: isVideo)
             let upd = CXCallUpdate()
             upd.localizedCallerName = callerName
             upd.hasVideo = isVideo
@@ -111,6 +194,7 @@ public final class ChatMeCallKitManager: NSObject {
         let uuid = UUID()
         uuidByCallId[callId] = uuid
         callIdByUuid[uuid] = callId
+        Self.routingBox.register(uuid: uuid, isVideo: isVideo)
         incomingPendingAnswerCallIds.insert(callId)
         callKitRingingCallIds.insert(callId)
 
@@ -129,6 +213,9 @@ public final class ChatMeCallKitManager: NSObject {
             Task { @MainActor in
                 if error != nil {
                     self?.callKitRingingCallIds.remove(callId)
+                    self?.uuidByCallId.removeValue(forKey: callId)
+                    self?.callIdByUuid.removeValue(forKey: uuid)
+                    Self.routingBox.unregister(uuid: uuid)
                     if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
                         ChatMeCallTonePlayer.shared.playIncomingRingtone()
                     }
@@ -148,6 +235,7 @@ public final class ChatMeCallKitManager: NSObject {
         let uuid = UUID()
         uuidByCallId[callId] = uuid
         callIdByUuid[uuid] = callId
+        Self.routingBox.register(uuid: uuid, isVideo: call.isVideo)
         incomingPendingAnswerCallIds.insert(callId)
 
         let peer = call.peer ?? call.caller
@@ -168,6 +256,9 @@ public final class ChatMeCallKitManager: NSObject {
             Task { @MainActor in
                 if error != nil {
                     self?.callKitRingingCallIds.remove(callId)
+                    self?.uuidByCallId.removeValue(forKey: callId)
+                    self?.callIdByUuid.removeValue(forKey: uuid)
+                    Self.routingBox.unregister(uuid: uuid)
                     if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
                         ChatMeCallTonePlayer.shared.playIncomingRingtone()
                     }
@@ -183,8 +274,8 @@ public final class ChatMeCallKitManager: NSObject {
         ringingMonitorTasks[callId]?.cancel()
         ringingMonitorTasks[callId] = Task { @MainActor [weak self] in
             ChatMeAPIClient.shared.ensureWebSocketConnected()
-            for _ in 0..<32 {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            for _ in 0..<45 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard !Task.isCancelled, let self else { return }
                 guard self.callKitRingingCallIds.contains(callId) else { return }
 
@@ -203,7 +294,7 @@ public final class ChatMeCallKitManager: NSObject {
         }
     }
 
-    /// Déclare un appel sortant à CallKit afin que l'audio reste prioritaire et actif écran verrouillé.
+    /// Déclare un appel sortant à CallKit afin que l'audio reste prioritaire et actif même écran verrouillé.
     public func reportOutgoingCall(_ call: ChatMeCallRecord) {
         let callId = call.id
         guard !callId.isEmpty else { return }
@@ -212,6 +303,7 @@ public final class ChatMeCallKitManager: NSObject {
         let uuid = UUID()
         uuidByCallId[callId] = uuid
         callIdByUuid[uuid] = callId
+        Self.routingBox.register(uuid: uuid, isVideo: call.isVideo)
 
         let peer = call.peer ?? call.callee
         let displayName = peer?.displayName.isEmpty == false ? peer!.displayName : "Contact ChatMe"
@@ -224,13 +316,21 @@ public final class ChatMeCallKitManager: NSObject {
 
         let tx = CXTransaction(action: startAction)
         callController.request(tx) { [weak self] error in
-            if error == nil {
-                Task { @MainActor in
+            Task { @MainActor in
+                guard let self else { return }
+                if error == nil {
                     let upd = CXCallUpdate()
                     upd.localizedCallerName = displayName
                     upd.hasVideo = call.isVideo
-                    self?.provider.reportCall(with: uuid, updated: upd)
-                    self?.provider.reportOutgoingCall(with: uuid, startedConnectingAt: Date())
+                    self.provider.reportCall(with: uuid, updated: upd)
+                    self.provider.reportOutgoingCall(with: uuid, startedConnectingAt: Date())
+                } else {
+                    self.uuidByCallId.removeValue(forKey: callId)
+                    self.callIdByUuid.removeValue(forKey: uuid)
+                    Self.routingBox.unregister(uuid: uuid)
+                    if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
+                        ChatMeCallTonePlayer.shared.playOutgoingRingback(speaker: call.isVideo)
+                    }
                 }
             }
         }
@@ -245,6 +345,7 @@ public final class ChatMeCallKitManager: NSObject {
         if isOutgoing {
             provider.reportOutgoingCall(with: uuid, connectedAt: Date())
         } else {
+            answeredInAppCallIds.insert(callId)
             let answerAction = CXAnswerCallAction(call: uuid)
             callController.request(CXTransaction(action: answerAction)) { _ in }
         }
@@ -255,8 +356,10 @@ public final class ChatMeCallKitManager: NSObject {
         ringingMonitorTasks.removeValue(forKey: callId)?.cancel()
         callKitRingingCallIds.remove(callId)
         incomingPendingAnswerCallIds.remove(callId)
+        answeredInAppCallIds.remove(callId)
         guard let uuid = uuidByCallId.removeValue(forKey: callId) else { return }
         callIdByUuid.removeValue(forKey: uuid)
+        Self.routingBox.unregister(uuid: uuid)
 
         if remoteEnded {
             provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
@@ -279,7 +382,11 @@ public final class ChatMeCallKitManager: NSObject {
         callIdByUuid.removeAll()
         incomingPendingAnswerCallIds.removeAll()
         callKitRingingCallIds.removeAll()
+        answeredInAppCallIds.removeAll()
+        isCallKitAudioActive = false
+        Self.routingBox.clearAll()
         ChatMeCallTonePlayer.shared.stop()
+        ChatMeVisioCallEngine.shared.disconnect(deactivateAudioSession: false)
     }
 
     private func handleAnswer(uuid: UUID) {
@@ -288,14 +395,19 @@ public final class ChatMeCallKitManager: NSObject {
         callKitRingingCallIds.remove(callId)
         incomingPendingAnswerCallIds.remove(callId)
         ChatMeCallTonePlayer.shared.stop()
+        if answeredInAppCallIds.remove(callId) != nil {
+            return
+        }
         onAnswerCallFromSystem?(callId)
     }
 
     private func handleEnd(uuid: UUID) {
+        Self.routingBox.unregister(uuid: uuid)
         guard let callId = callIdByUuid.removeValue(forKey: uuid) else { return }
         ringingMonitorTasks.removeValue(forKey: callId)?.cancel()
         uuidByCallId.removeValue(forKey: callId)
         callKitRingingCallIds.remove(callId)
+        answeredInAppCallIds.remove(callId)
         let wasUnansweredIncoming = incomingPendingAnswerCallIds.remove(callId) != nil
         ChatMeCallTonePlayer.shared.stop()
         onEndOrDeclineCallFromSystem?(callId, wasUnansweredIncoming)
@@ -315,11 +427,14 @@ extension ChatMeCallKitManager: CXProviderDelegate {
     }
 
     nonisolated public func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        Self.configureAudioSessionForCallKit(defaultToSpeaker: action.isVideo)
         action.fulfill()
     }
 
     nonisolated public func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
         let uuid = action.callUUID
+        let isVid = Self.routingBox.isVideo(for: uuid)
+        Self.configureAudioSessionForCallKit(defaultToSpeaker: isVid)
         action.fulfill()
         Task { @MainActor in
             self.handleAnswer(uuid: uuid)
@@ -344,14 +459,20 @@ extension ChatMeCallKitManager: CXProviderDelegate {
     }
 
     nonisolated public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        Self.routingBox.setAudioSessionActive(true)
         Task { @MainActor in
+            self.isCallKitAudioActive = true
             self.onAudioSessionActivated?()
+            ChatMeVisioCallEngine.shared.handleCallKitAudioSessionActivated()
         }
     }
 
     nonisolated public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        Self.routingBox.setAudioSessionActive(false)
         Task { @MainActor in
+            self.isCallKitAudioActive = false
             ChatMeCallTonePlayer.shared.stop()
+            ChatMeVisioCallEngine.shared.handleCallKitAudioSessionDeactivated()
         }
     }
 }

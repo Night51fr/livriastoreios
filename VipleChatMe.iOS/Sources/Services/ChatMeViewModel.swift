@@ -170,6 +170,7 @@ public final class ChatMeViewModel: ObservableObject {
     @Published public var activeCallElapsedSeconds: Int = 0
     @Published public var callKitMutedState: Bool = false
     private var callTimerTask: Task<Void, Never>? = nil
+    private var callStateSyncTask: Task<Void, Never>? = nil
 
     internal let api = ChatMeAPIClient.shared
     internal let decoder = JSONDecoder()
@@ -179,6 +180,16 @@ public final class ChatMeViewModel: ObservableObject {
         loadSavedMultiAccounts()
         api.onRealtimeFrame = { [weak self] frame in
             self?.handleRealtimeFrame(frame)
+        }
+        ChatMeVisioCallEngine.shared.onPeerHangup = { [weak self] in
+            guard let self, self.activeCall != nil else { return }
+            Task { @MainActor in
+                await self.endOrDeclineActiveCall(decline: false)
+            }
+        }
+        ChatMeVisioCallEngine.shared.onRemotePeerConfirmedLive = { [weak self] in
+            guard let self, let cur = self.activeCall, cur.status == "ringing" else { return }
+            self.promoteActiveCallToConnected()
         }
         ChatMeCallKitManager.shared.onAnswerCallFromSystem = { [weak self] callId in
             guard let self else { return }
@@ -201,7 +212,16 @@ public final class ChatMeViewModel: ObservableObject {
             }
         }
         ChatMeCallKitManager.shared.onMuteToggledFromSystem = { [weak self] _, isMuted in
-            self?.callKitMutedState = isMuted
+            guard let self else { return }
+            self.callKitMutedState = isMuted
+            let eng = ChatMeVisioCallEngine.shared
+            if eng.isMuted != isMuted {
+                eng.updateMediaState(
+                    muted: isMuted,
+                    videoEnabled: (self.activeCall?.isVideo == true) && eng.isCameraEnabled,
+                    frontCamera: eng.useFrontCamera
+                )
+            }
         }
     }
 
@@ -863,8 +883,13 @@ public final class ChatMeViewModel: ObservableObject {
         case "call.incoming":
             guard let incoming = try? decoder.decode(ChatMeCallRecord.self, from: frame.rawDataJSON) else { return }
             let isCaller = incoming.caller?.id == me.id
-            if self.activeCall?.id == incoming.id && self.activeCall?.status == "connected" {
-                return
+            if self.activeCall?.id == incoming.id {
+                if self.activeCall?.status == "connected" {
+                    return
+                }
+                if isCaller {
+                    return
+                }
             }
             var enriched = incoming
             enriched.isOutgoing = isCaller
@@ -875,6 +900,7 @@ public final class ChatMeViewModel: ObservableObject {
             if !isCaller && enriched.status == "ringing" {
                 ChatMeCallKitManager.shared.reportIncomingCall(enriched)
             }
+            startCallStateSyncLoop(for: enriched.id)
 
         case "call.state":
             struct CallStatePayload: Decodable {
@@ -883,22 +909,20 @@ public final class ChatMeViewModel: ObservableObject {
             }
             guard let decoded = try? decoder.decode(CallStatePayload.self, from: frame.rawDataJSON) else { return }
             if activeCall?.id == decoded.callId {
-                activeCall?.status = decoded.status
                 if decoded.status == "connected" {
-                    ChatMeCallTonePlayer.shared.stop()
-                    ChatMeCallKitManager.shared.markCallConnected(
-                        callId: decoded.callId,
-                        isOutgoing: activeCall?.isOutgoing ?? false
-                    )
-                    startCallTimer()
+                    promoteActiveCallToConnected()
                 } else if decoded.status == "ended" || decoded.status == "declined" || decoded.status == "missed" {
+                    stopCallStateSyncLoop()
                     stopCallTimer()
+                    ChatMeVisioCallEngine.shared.disconnect()
                     ChatMeCallTonePlayer.shared.playEndedTone()
                     ChatMeCallKitManager.shared.endCall(callId: decoded.callId, remoteEnded: true)
+                    ChatMeLiveActivityManager.shared.endCallActivities()
                     Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 700_000_000)
+                        try? await Task.sleep(nanoseconds: 650_000_000)
                         if self.activeCall?.id == decoded.callId {
                             self.activeCall = nil
+                            self.isActiveCallMinimizedPiP = false
                         }
                         await self.reloadCalls()
                     }
@@ -2259,6 +2283,8 @@ public final class ChatMeViewModel: ObservableObject {
                 self.callKitMutedState = false
                 ChatMeHaptics.medium()
                 ChatMeCallKitManager.shared.reportOutgoingCall(call)
+                ChatMeVisioCallEngine.shared.prepareOutgoingSignaling(for: call)
+                startCallStateSyncLoop(for: call.id)
                 ChatMeLiveActivityManager.shared.startOrUpdateCallActivity(
                     peerName: peer.displayName,
                     isVideo: isVideo,
@@ -2270,21 +2296,91 @@ public final class ChatMeViewModel: ObservableObject {
         }
     }
 
-    public func answerIncomingCall(fromCallKit: Bool = false) async {
-        guard let call = activeCall else { return }
+    /// Transition unique et idempotente de « Sonnerie en cours… » vers l'appel vocal/vidéo connecté.
+    public func promoteActiveCallToConnected() {
+        guard var call = activeCall else { return }
+        let wasAlreadyConnected = (call.status == "connected")
+        call.status = "connected"
+        self.activeCall = call
+
         ChatMeCallTonePlayer.shared.stop()
-        if !fromCallKit {
+        if !wasAlreadyConnected {
             ChatMeCallKitManager.shared.markCallConnected(callId: call.id, isOutgoing: call.isOutgoing)
+            startCallTimer()
         }
-        await api.postFireAndForget("/calls/\(call.id)/state", body: ["action": "answer"])
-        activeCall?.status = "connected"
-        startCallTimer()
+        ChatMeVisioCallEngine.shared.connectIfNeeded(for: call)
+    }
+
+    public func answerIncomingCall(fromCallKit: Bool = false) async {
+        guard var call = activeCall else { return }
+        let callId = call.id
+        let alreadyConnected = (call.status == "connected")
+        ChatMeCallTonePlayer.shared.stop()
+
+        if !fromCallKit && !alreadyConnected {
+            ChatMeCallKitManager.shared.markCallConnected(callId: callId, isOutgoing: call.isOutgoing)
+        }
+
+        call.status = "connected"
+        self.activeCall = call
+        if !alreadyConnected {
+            startCallTimer()
+        }
+
+        // Démarre immédiatement le moteur audio/WebSocket Viple Visio (y compris écran verrouillé via CallKit)
+        ChatMeVisioCallEngine.shared.connectIfNeeded(
+            for: call,
+            muted: callKitMutedState,
+            speakerOn: call.isVideo,
+            videoEnabled: call.isVideo,
+            frontCamera: true
+        )
+        startCallStateSyncLoop(for: callId)
+
+        // Confirme l'état 'answer' au serveur avec tentatives automatiques protégées par tâche d'arrière-plan iOS
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            #if canImport(UIKit)
+            var bgTask: UIBackgroundTaskIdentifier = .invalid
+            bgTask = UIApplication.shared.beginBackgroundTask(withName: "ChatMeAnswerCallConfirm") {
+                if bgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTask)
+                    bgTask = .invalid
+                }
+            }
+            defer {
+                if bgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTask)
+                    bgTask = .invalid
+                }
+            }
+            #endif
+
+            struct CallStateAck: Decodable {
+                let ok: Bool
+                let status: String?
+            }
+
+            let delaysNs: [UInt64] = [0, 450_000_000, 900_000_000, 1_600_000_000]
+            for delay in delaysNs {
+                if delay > 0 {
+                    try? await Task.sleep(nanoseconds: delay)
+                }
+                guard self.activeCall?.id == callId else { break }
+                if let ack: CallStateAck = try? await self.api.postJSON("/calls/\(callId)/state", body: ["action": "answer"]),
+                   ack.ok {
+                    break
+                }
+            }
+        }
     }
 
     public func endOrDeclineActiveCall(decline: Bool = false, fromCallKit: Bool = false) async {
         guard let call = activeCall else { return }
+        stopCallStateSyncLoop()
         stopCallTimer()
         ChatMeCallTonePlayer.shared.stop()
+        ChatMeVisioCallEngine.shared.disconnect()
         ChatMeCallTonePlayer.shared.playEndedTone()
         if !fromCallKit {
             ChatMeCallKitManager.shared.endCall(callId: call.id, remoteEnded: false)
@@ -2307,11 +2403,62 @@ public final class ChatMeViewModel: ObservableObject {
         ChatMeCallTonePlayer.shared.stop()
         ChatMeCallKitManager.shared.endCall(callId: callId, remoteEnded: false)
         if activeCall?.id == callId {
+            stopCallStateSyncLoop()
             stopCallTimer()
+            ChatMeVisioCallEngine.shared.disconnect()
             activeCall = nil
+            isActiveCallMinimizedPiP = false
         }
         await api.postFireAndForget("/calls/\(callId)/state", body: ["action": "decline"])
         await reloadCalls()
+    }
+
+    /// Boucle de synchronisation rapide (toutes les 1,2 s en sonnerie, 4 s en appel) garantissant que l'appelant
+    /// ne reste jamais bloqué sur « Sonnerie en cours… » si une trame WebSocket `/ws/chatme` a été manquée.
+    public func startCallStateSyncLoop(for callId: String) {
+        guard !callId.isEmpty, !callId.hasPrefix("cmgrp-") else { return }
+        stopCallStateSyncLoop()
+        callStateSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.api.ensureWebSocketConnected()
+            while !Task.isCancelled {
+                guard let cur = self.activeCall, cur.id == callId else { return }
+                let intervalNs: UInt64 = (cur.status == "ringing") ? 1_200_000_000 : 4_000_000_000
+                try? await Task.sleep(nanoseconds: intervalNs)
+                guard !Task.isCancelled, let latest = self.activeCall, latest.id == callId else { return }
+
+                self.api.ensureWebSocketConnected()
+                guard let res: ChatMeStartCallResponse = try? await self.api.getJSON("/calls/active", queryItems: [
+                    URLQueryItem(name: "callId", value: callId)
+                ]), res.ok else {
+                    continue
+                }
+
+                guard let srv = res.call else {
+                    // L'appel est terminé/refusé/expiré côté serveur
+                    if self.activeCall?.id == callId {
+                        self.stopCallTimer()
+                        ChatMeCallTonePlayer.shared.stop()
+                        ChatMeVisioCallEngine.shared.disconnect()
+                        ChatMeCallKitManager.shared.endCall(callId: callId, remoteEnded: true)
+                        ChatMeLiveActivityManager.shared.endCallActivities()
+                        self.activeCall = nil
+                        self.isActiveCallMinimizedPiP = false
+                        await self.reloadCalls()
+                    }
+                    return
+                }
+
+                if latest.status != "connected" && srv.status == "connected" {
+                    self.promoteActiveCallToConnected()
+                }
+            }
+        }
+    }
+
+    private func stopCallStateSyncLoop() {
+        callStateSyncTask?.cancel()
+        callStateSyncTask = nil
     }
 
     /// Vérifie s'il existe un appel entrant/actif sur le serveur (réveil push, clic notification ou retour au premier plan).
@@ -2326,11 +2473,14 @@ public final class ChatMeViewModel: ObservableObject {
         }
 
         guard var serverCall = res.call else {
-            // Si notre appel en sonnerie locale n'est plus actif côté serveur, arrêter la sonnerie
-            if let cur = activeCall, cur.status == "ringing", (callId == nil || cur.id == callId) {
+            if let cur = activeCall, !cur.id.hasPrefix("cmgrp-"), (callId == nil || cur.id == callId) {
+                stopCallStateSyncLoop()
+                stopCallTimer()
                 ChatMeCallTonePlayer.shared.stop()
+                ChatMeVisioCallEngine.shared.disconnect()
                 ChatMeCallKitManager.shared.endCall(callId: cur.id, remoteEnded: true)
                 activeCall = nil
+                isActiveCallMinimizedPiP = false
             }
             return
         }
@@ -2340,24 +2490,25 @@ public final class ChatMeViewModel: ObservableObject {
         }
 
         if activeCall?.id == serverCall.id {
-            if activeCall?.status != "connected" && serverCall.status == "connected" {
-                activeCall?.status = "connected"
-                ChatMeCallTonePlayer.shared.stop()
-                ChatMeCallKitManager.shared.markCallConnected(callId: serverCall.id, isOutgoing: serverCall.isOutgoing)
-                startCallTimer()
+            if serverCall.status == "connected" {
+                promoteActiveCallToConnected()
             }
         } else {
             self.activeCall = serverCall
             self.callKitMutedState = false
             if serverCall.status == "connected" {
                 startCallTimer()
+                ChatMeVisioCallEngine.shared.connectIfNeeded(for: serverCall)
+            } else if serverCall.isOutgoing && serverCall.status == "ringing" {
+                ChatMeVisioCallEngine.shared.prepareOutgoingSignaling(for: serverCall)
             } else if !serverCall.isOutgoing && serverCall.status == "ringing" && !autoAnswer {
                 ChatMeCallKitManager.shared.reportIncomingCall(serverCall)
             }
+            startCallStateSyncLoop(for: serverCall.id)
         }
 
-        if autoAnswer && !serverCall.isOutgoing && serverCall.status == "ringing" {
-            await answerIncomingCall()
+        if autoAnswer && !serverCall.isOutgoing {
+            await answerIncomingCall(fromCallKit: ChatMeCallKitManager.shared.hasCallKitCall(for: serverCall.id))
         }
     }
 

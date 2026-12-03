@@ -534,15 +534,45 @@ public struct ChatMeChangelogsView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // En-tête majeur 2026.12.4 (Social Network + Reddit)
-                VStack(alignment: .leading, spacing: 14) {
+                // Correctif 2026.12.4 (build 19) : Correction de bugs lors des appels
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("NOUVELLE VERSION")
+                        Text("DERNIÈRE MISE À JOUR")
                             .font(.system(size: 10.5, weight: .black, design: .rounded))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(Capsule().fill(ChatMePalette.brandGradient))
                             .foregroundStyle(.white)
+                        Spacer()
+                        Text("3 décembre 2026 · Build 19")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text("2026.12.4 (build 19) : Correction de bugs lors des appels")
+                        .font(.system(size: 21, weight: .black, design: .rounded))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+
+                    Text("• Correction du son bidirectionnel pendant les appels vocaux et vidéo (synchronisation stricte AVAudioSession / CallKit, VoiceProcessingIO, haut-parleur, écouteur interne et Bluetooth AirPods).\n• Correction de l'état d'appel restant parfois bloqué sur « Sonnerie en cours… » alors que le correspondant a déjà décroché.\n• Maintien ininterrompu de l'audio lors du passage en bulle flottante Picture-in-Picture ou sur écran verrouillé.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                        .lineSpacing(3)
+                }
+                .padding(18)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(ChatMePalette.cardBackground(for: colorScheme))
+                )
+
+                // En-tête majeur 2026.12.4 (Social Network + Reddit)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("VERSION MAJEURE")
+                            .font(.system(size: 10.5, weight: .black, design: .rounded))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                            .foregroundStyle(ChatMePalette.electricBlue)
                         Spacer()
                         Text("Décembre 2026 · Build 18")
                             .font(.system(size: 12, weight: .semibold))

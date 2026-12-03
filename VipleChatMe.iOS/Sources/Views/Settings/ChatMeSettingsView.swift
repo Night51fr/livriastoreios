@@ -398,7 +398,7 @@ public struct ChatMeSettingsView: View {
                             HStack {
                                 Label("Mises à jour", systemImage: "sparkles.rectangle.stack.fill")
                                 Spacer()
-                                Text("2026.12.4")
+                                Text("2026.12.4 (build 19)")
                                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
