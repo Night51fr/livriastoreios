@@ -741,6 +741,74 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
         reactions = try c.decodeIfPresent([ChatMeReactionSummary].self, forKey: .reactions) ?? []
         createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
     }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(conversationId, forKey: .conversationId)
+        try c.encode(senderId, forKey: .senderId)
+        try c.encode(senderName, forKey: .senderName)
+        try c.encode(senderHandle, forKey: .senderHandle)
+        try c.encode(senderAvatarUrl, forKey: .senderAvatarUrl)
+        try c.encode(senderAvatarColor, forKey: .senderAvatarColor)
+        try c.encode(clientMsgId, forKey: .clientMsgId)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(body, forKey: .body)
+        try c.encode(mediaUrl, forKey: .mediaUrl)
+        try c.encode(mediaName, forKey: .mediaName)
+        try c.encode(mediaMime, forKey: .mediaMime)
+        try c.encode(mediaSize, forKey: .mediaSize)
+        try c.encode(durationSeconds, forKey: .durationSeconds)
+        try c.encode(waveform, forKey: .waveform)
+        try c.encode(transcript, forKey: .transcript)
+        try c.encodeIfPresent(latitude, forKey: .latitude)
+        try c.encodeIfPresent(longitude, forKey: .longitude)
+        try c.encode(locationLabel, forKey: .locationLabel)
+        try c.encode(addressText, forKey: .addressText)
+        try c.encode(liveUntilUtc, forKey: .liveUntilUtc)
+        try c.encode(isLiveLocationActive, forKey: .isLiveLocationActive)
+        try c.encode(speedMps, forKey: .speedMps)
+        try c.encode(heading, forKey: .heading)
+        try c.encodeIfPresent(poll, forKey: .poll)
+        try c.encodeIfPresent(sharedContact, forKey: .sharedContact)
+        try c.encodeIfPresent(replyTo, forKey: .replyTo)
+        try c.encode(forwardedFromName, forKey: .forwardedFromName)
+        try c.encode(isMailRteEncrypted, forKey: .isMailRteEncrypted)
+        try c.encode(isPrivateRte, forKey: .isPrivateRte)
+        try c.encodeIfPresent(privateRteEnvelopeJson, forKey: .privateRteEnvelopeJson)
+        try c.encode(mrteId, forKey: .mrteId)
+        try c.encode(mrteVerified, forKey: .mrteVerified)
+        try c.encode(mrteContainerUrl, forKey: .mrteContainerUrl)
+        try c.encode(editedAtUtc, forKey: .editedAtUtc)
+        try c.encode(deletedForEveryone, forKey: .deletedForEveryone)
+        try c.encode(isStarred, forKey: .isStarred)
+        try c.encode(isSilent, forKey: .isSilent)
+        try c.encode(expiresAtUtc, forKey: .expiresAtUtc)
+        try c.encode(ephemeralPolicy, forKey: .ephemeralPolicy)
+        try c.encode(otpCode, forKey: .otpCode)
+        try c.encode(otpInterceptId, forKey: .otpInterceptId)
+        try c.encode(isViewOnce, forKey: .isViewOnce)
+        try c.encode(isViewOnceConsumed, forKey: .isViewOnceConsumed)
+        try c.encode(sendEffect, forKey: .sendEffect)
+        try c.encode(isHdMedia, forKey: .isHdMedia)
+        try c.encodeIfPresent(topicId, forKey: .topicId)
+        try c.encodeIfPresent(threadRootId, forKey: .threadRootId)
+        try c.encode(threadRepliesCount, forKey: .threadRepliesCount)
+        if let eventPayload {
+            try c.encode(eventPayload, forKey: .extraPayload)
+        } else if let gamePayload {
+            try c.encode(gamePayload, forKey: .extraPayload)
+        } else if let musicPayload {
+            try c.encode(musicPayload, forKey: .extraPayload)
+        } else if let taskPayload {
+            try c.encode(taskPayload, forKey: .extraPayload)
+        } else if let bookPayload {
+            try c.encode(bookPayload, forKey: .extraPayload)
+        }
+        try c.encode(receiptState, forKey: .receiptState)
+        try c.encode(reactions, forKey: .reactions)
+        try c.encode(createdAtUtc, forKey: .createdAtUtc)
+    }
 }
 
 public struct ChatMeStoryItem: Codable, Identifiable, Hashable, Sendable {
