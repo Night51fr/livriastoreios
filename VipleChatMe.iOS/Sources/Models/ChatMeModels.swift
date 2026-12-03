@@ -1293,8 +1293,25 @@ public struct ChatMeGifItem: Codable, Identifiable, Hashable, Sendable {
     public var category: String
     public var tags: [String]
     public var url: String
+    public var previewUrl: String
     public var width: Int
     public var height: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, category, tags, url, previewUrl, width, height
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "GIF"
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? "Tendances"
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        previewUrl = try c.decodeIfPresent(String.self, forKey: .previewUrl) ?? ""
+        width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 320
+        height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 240
+    }
 }
 
 public struct ChatMeSupportMessage: Codable, Identifiable, Hashable, Sendable {
