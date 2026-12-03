@@ -31,6 +31,10 @@ public struct ChatThreadView: View {
     @State private var showingShareContactPicker: Bool = false
     @State private var showingConversationSearchSheet: Bool = false
     @State private var sendNextAsPrivateRte: Bool = false
+    @State private var pendingScheduleDate: Date? = nil
+    @State private var showingSchedulePickerSheet: Bool = false
+    @State private var showingScheduledQueueSheet: Bool = false
+    @State private var editingScheduledTarget: ChatMeScheduledMessage? = nil
 
     private let quickReactions = ["❤️", "😂", "😮", "😢", "😡", "👍"]
     private let quickStickers = ["🔥", "🚀", "🎉", "💎", "⚡", "🥳", "🤝", "💯", "🫶", "🌟", "🙌", "😎"]
@@ -51,6 +55,10 @@ public struct ChatThreadView: View {
         vm.messagesByConversation[conversationId] ?? []
     }
 
+    private var scheduledMessages: [ChatMeScheduledMessage] {
+        vm.scheduledMessagesByConversation[conversationId] ?? []
+    }
+
     public var body: some View {
         ZStack {
             backgroundLayer
@@ -65,6 +73,10 @@ public struct ChatThreadView: View {
 
                 if let pinned = conversation?.pinnedMessage {
                     pinnedMessageBanner(pinned)
+                }
+
+                if !scheduledMessages.isEmpty {
+                    scheduledQueueSummaryBanner
                 }
 
                 ScrollViewReader { proxy in
@@ -119,6 +131,40 @@ public struct ChatThreadView: View {
                                 )
                                 .id(msg.id)
                             }
+
+                            if !scheduledMessages.isEmpty {
+                                HStack(spacing: 8) {
+                                    VStack { Divider() }
+                                    Label("Envois programmés (\(scheduledMessages.count))", systemImage: "calendar.badge.clock")
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ChatMePalette.starAmber)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(ChatMePalette.starAmber.opacity(0.14)))
+                                    VStack { Divider() }
+                                }
+                                .padding(.top, 6)
+
+                                ForEach(scheduledMessages) { sched in
+                                    ScheduledMessageBubbleCard(
+                                        item: sched,
+                                        theme: activeTheme,
+                                        onSendNow: {
+                                            Task { await vm.sendScheduledMessageNow(scheduledId: sched.id, in: conversationId) }
+                                        },
+                                        onEdit: {
+                                            editingScheduledTarget = sched
+                                        },
+                                        onCancel: {
+                                            Task { await vm.cancelScheduledMessage(scheduledId: sched.id, in: conversationId) }
+                                        },
+                                        onTapImage: { url in
+                                            fullScreenImageURL = url
+                                        }
+                                    )
+                                    .id("sched_\(sched.id)")
+                                }
+                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 14)
@@ -128,6 +174,13 @@ public struct ChatThreadView: View {
                         if let lastId {
                             withAnimation(.easeOut(duration: 0.24)) {
                                 proxy.scrollTo(lastId, anchor: .bottom)
+                            }
+                        }
+                    }
+                    .onChange(of: scheduledMessages.last?.id) { _, lastSchedId in
+                        if let lastSchedId {
+                            withAnimation(.easeOut(duration: 0.24)) {
+                                proxy.scrollTo("sched_\(lastSchedId)", anchor: .bottom)
                             }
                         }
                     }
@@ -167,6 +220,16 @@ public struct ChatThreadView: View {
                         Image(systemName: "video.fill")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(activeTheme.primaryColor)
+                    }
+                }
+
+                if !scheduledMessages.isEmpty {
+                    Button {
+                        showingScheduledQueueSheet = true
+                    } label: {
+                        Image(systemName: "clock.badge.checkmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(ChatMePalette.starAmber)
                     }
                 }
 
@@ -252,6 +315,51 @@ public struct ChatThreadView: View {
         .sheet(item: $mrteInspectorTarget) { mrteMsg in
             MrteContainerInspectorSheet(message: mrteMsg)
         }
+        .sheet(isPresented: $showingSchedulePickerSheet) {
+            ScheduleMessageComposerSheet(
+                conversationId: conversationId,
+                conversationTitle: conversation?.title ?? "Discussion",
+                initialText: draftText,
+                initialDate: pendingScheduleDate,
+                replyTarget: replyTarget,
+                usePrivateRte: vm.canUsePrivateRte && (sendNextAsPrivateRte || conversation?.privateRteEnabled == true),
+                onScheduledImmediately: {
+                    draftText = ""
+                    replyTarget = nil
+                    pendingScheduleDate = nil
+                },
+                onSelectDateForComposer: { chosenDate, updatedDraft in
+                    pendingScheduleDate = chosenDate
+                    if !updatedDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        draftText = updatedDraft
+                    }
+                }
+            )
+            .environmentObject(vm)
+        }
+        .sheet(isPresented: $showingScheduledQueueSheet) {
+            ScheduledMessagesQueueSheet(
+                conversationId: conversationId,
+                conversationTitle: conversation?.title ?? "Discussion",
+                onRequestNewScheduled: {
+                    showingScheduledQueueSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        showingSchedulePickerSheet = true
+                    }
+                },
+                onEditScheduled: { item in
+                    showingScheduledQueueSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        editingScheduledTarget = item
+                    }
+                }
+            )
+            .environmentObject(vm)
+        }
+        .sheet(item: $editingScheduledTarget) { schedItem in
+            EditScheduledMessageSheet(item: schedItem)
+                .environmentObject(vm)
+        }
         .fullScreenCover(isPresented: Binding(
             get: { fullScreenImageURL != nil },
             set: { if !$0 { fullScreenImageURL = nil } }
@@ -269,6 +377,10 @@ public struct ChatThreadView: View {
     private func handlePickedPhotoOrVideoItem(_ item: PhotosPickerItem) async {
         let caption = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let replyId = replyTarget?.id
+        let activeSchedDate: Date? = {
+            if let d = pendingScheduleDate, d > Date().addingTimeInterval(10) { return d }
+            return nil
+        }()
         let types = item.supportedContentTypes
         let isMovie = types.contains(where: { $0.conforms(to: .movie) || $0.conforms(to: .video) })
         let isGif = types.contains(where: { $0.conforms(to: .gif) })
@@ -279,18 +391,33 @@ public struct ChatThreadView: View {
                !data.isEmpty {
                 let ext = movie.fileURL.pathExtension.lowercased()
                 let mime = ext == "mov" ? "video/quicktime" : "video/mp4"
-                await vm.sendPhotoOrVideo(
-                    data: data,
-                    fileName: "video_\(Int(Date().timeIntervalSince1970)).\(ext.isEmpty ? "mp4" : ext)",
-                    mimeType: mime,
-                    explicitKind: "video",
-                    caption: caption,
-                    in: conversationId,
-                    replyToId: replyId
-                )
+                let fname = "video_\(Int(Date().timeIntervalSince1970)).\(ext.isEmpty ? "mp4" : ext)"
+                if let schedDate = activeSchedDate {
+                    await vm.schedulePhotoOrVideo(
+                        data: data,
+                        fileName: fname,
+                        mimeType: mime,
+                        explicitKind: "video",
+                        caption: caption,
+                        at: schedDate,
+                        in: conversationId,
+                        replyToId: replyId
+                    )
+                } else {
+                    await vm.sendPhotoOrVideo(
+                        data: data,
+                        fileName: fname,
+                        mimeType: mime,
+                        explicitKind: "video",
+                        caption: caption,
+                        in: conversationId,
+                        replyToId: replyId
+                    )
+                }
                 try? FileManager.default.removeItem(at: movie.fileURL)
                 draftText = ""
                 replyTarget = nil
+                pendingScheduleDate = nil
                 return
             }
         }
@@ -298,33 +425,62 @@ public struct ChatThreadView: View {
         if let rawData = try? await item.loadTransferable(type: Data.self), !rawData.isEmpty {
             let hasGifHeader = rawData.count >= 4 && String(data: rawData.prefix(3), encoding: .ascii) == "GIF"
             if isGif || hasGifHeader {
-                await vm.sendPhotoOrVideo(
-                    data: rawData,
-                    fileName: "gif_\(Int(Date().timeIntervalSince1970)).gif",
-                    mimeType: "image/gif",
-                    explicitKind: "gif",
-                    caption: caption,
-                    in: conversationId,
-                    replyToId: replyId
-                )
+                let fname = "gif_\(Int(Date().timeIntervalSince1970)).gif"
+                if let schedDate = activeSchedDate {
+                    await vm.schedulePhotoOrVideo(
+                        data: rawData,
+                        fileName: fname,
+                        mimeType: "image/gif",
+                        explicitKind: "gif",
+                        caption: caption,
+                        at: schedDate,
+                        in: conversationId,
+                        replyToId: replyId
+                    )
+                } else {
+                    await vm.sendPhotoOrVideo(
+                        data: rawData,
+                        fileName: fname,
+                        mimeType: "image/gif",
+                        explicitKind: "gif",
+                        caption: caption,
+                        in: conversationId,
+                        replyToId: replyId
+                    )
+                }
             } else {
                 #if canImport(UIKit)
                 let normalizedData = UIImage(data: rawData)?.jpegData(compressionQuality: 0.88) ?? rawData
                 #else
                 let normalizedData = rawData
                 #endif
-                await vm.sendPhotoOrVideo(
-                    data: normalizedData,
-                    fileName: "photo_\(Int(Date().timeIntervalSince1970)).jpg",
-                    mimeType: "image/jpeg",
-                    explicitKind: "image",
-                    caption: caption,
-                    in: conversationId,
-                    replyToId: replyId
-                )
+                let fname = "photo_\(Int(Date().timeIntervalSince1970)).jpg"
+                if let schedDate = activeSchedDate {
+                    await vm.schedulePhotoOrVideo(
+                        data: normalizedData,
+                        fileName: fname,
+                        mimeType: "image/jpeg",
+                        explicitKind: "image",
+                        caption: caption,
+                        at: schedDate,
+                        in: conversationId,
+                        replyToId: replyId
+                    )
+                } else {
+                    await vm.sendPhotoOrVideo(
+                        data: normalizedData,
+                        fileName: fname,
+                        mimeType: "image/jpeg",
+                        explicitKind: "image",
+                        caption: caption,
+                        in: conversationId,
+                        replyToId: replyId
+                    )
+                }
             }
             draftText = ""
             replyTarget = nil
+            pendingScheduleDate = nil
         }
     }
 
@@ -475,6 +631,45 @@ public struct ChatThreadView: View {
         return ""
     }
 
+    private var scheduledQueueSummaryBanner: some View {
+        Button {
+            showingScheduledQueueSheet = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(ChatMePalette.starAmber)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(scheduledMessages.count == 1
+                         ? "1 message programmé en attente"
+                         : "\(scheduledMessages.count) messages programmés en attente")
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                    if let next = scheduledMessages.first {
+                        Text("Prochain envoi : \(ChatMeDateFormatter.scheduledSummaryText(from: next.scheduledForUtc))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                Text("Gérer")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(ChatMePalette.starAmber)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(ChatMePalette.starAmber.opacity(0.16)))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(ChatMePalette.cardBackground(for: colorScheme).opacity(0.96))
+        }
+        .buttonStyle(.plain)
+    }
+
     private func pinnedMessageBanner(_ pinned: ChatMePinnedMessageSummary) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "pin.fill")
@@ -580,6 +775,41 @@ public struct ChatThreadView: View {
                 .background(ChatMePalette.cardBackground(for: colorScheme))
             }
 
+            if let schedDate = pendingScheduleDate, editingTarget == nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(ChatMePalette.starAmber)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Envoi programmé activé")
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(ChatMePalette.starAmber)
+                        Text(ChatMeDateFormatter.scheduledSummaryText(for: schedDate))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                    }
+                    Spacer()
+                    Button {
+                        showingSchedulePickerSheet = true
+                    } label: {
+                        Text("Modifier")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(activeTheme.primaryColor)
+                    }
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            pendingScheduleDate = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(ChatMePalette.starAmber.opacity(0.12))
+            }
+
             if audio.isRecording {
                 voiceRecordingActiveBar
             } else {
@@ -649,6 +879,22 @@ public struct ChatThreadView: View {
     private var standardInputBar: some View {
         HStack(alignment: .bottom, spacing: 8) {
             Menu {
+                Button {
+                    showingSchedulePickerSheet = true
+                } label: {
+                    Label("Envoyer plus tard…", systemImage: "calendar.badge.clock")
+                }
+
+                if !scheduledMessages.isEmpty {
+                    Button {
+                        showingScheduledQueueSheet = true
+                    } label: {
+                        Label("Messages programmés (\(scheduledMessages.count))", systemImage: "clock.badge.checkmark")
+                    }
+                }
+
+                Divider()
+
                 Button {
                     showingGifPicker = true
                 } label: {
@@ -734,6 +980,18 @@ public struct ChatThreadView: View {
                         vm.notifyTyping(in: conversationId, kind: "typing", active: hasText)
                     }
 
+                if editingTarget == nil {
+                    Button {
+                        ChatMeHaptics.light()
+                        showingSchedulePickerSheet = true
+                    } label: {
+                        Image(systemName: pendingScheduleDate != nil ? "clock.badge.checkmark.fill" : "calendar.badge.clock")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(pendingScheduleDate != nil ? ChatMePalette.starAmber : activeTheme.primaryColor.opacity(0.88))
+                            .padding(.bottom, 7)
+                    }
+                }
+
                 Button {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                         showingStickerTray.toggle()
@@ -755,11 +1013,33 @@ public struct ChatThreadView: View {
                 Button {
                     submitTextOrEdit()
                 } label: {
-                    Image(systemName: editingTarget != nil ? "checkmark" : "paperplane.fill")
+                    Image(systemName: editingTarget != nil
+                          ? "checkmark"
+                          : (pendingScheduleDate != nil ? "clock.arrow.circlepath" : "paperplane.fill"))
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 38, height: 38)
-                        .background(Circle().fill(activeTheme.bubbleGradient))
+                        .background(
+                            Circle().fill(
+                                pendingScheduleDate != nil && editingTarget == nil
+                                    ? AnyShapeStyle(LinearGradient(colors: [ChatMePalette.starAmber, Color(chatMeHex: "#F97316")], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    : AnyShapeStyle(activeTheme.bubbleGradient)
+                            )
+                        )
+                }
+                .contextMenu {
+                    if editingTarget == nil {
+                        Button {
+                            submitTextOrEdit(forceImmediate: true)
+                        } label: {
+                            Label("Envoyer maintenant", systemImage: "paperplane.fill")
+                        }
+                        Button {
+                            showingSchedulePickerSheet = true
+                        } label: {
+                            Label("Envoyer plus tard…", systemImage: "calendar.badge.clock")
+                        }
+                    }
                 }
             } else {
                 Button {
@@ -784,18 +1064,40 @@ public struct ChatThreadView: View {
         .padding(.vertical, 9)
     }
 
-    private func submitTextOrEdit() {
+    private func submitTextOrEdit(forceImmediate: Bool = false) {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        draftText = ""
 
         if let editMsg = editingTarget {
+            draftText = ""
             editingTarget = nil
             Task { await vm.editMessage(messageId: editMsg.id, newBody: text, in: conversationId) }
+        } else if !forceImmediate, let schedDate = pendingScheduleDate {
+            if schedDate <= Date().addingTimeInterval(5) {
+                vm.showToast("Choisissez une heure future pour l'envoi programmé.")
+                showingSchedulePickerSheet = true
+                return
+            }
+            let replyId = replyTarget?.id
+            let usePrte = vm.canUsePrivateRte && (sendNextAsPrivateRte || conversation?.privateRteEnabled == true)
+            draftText = ""
+            replyTarget = nil
+            pendingScheduleDate = nil
+            Task {
+                _ = await vm.scheduleText(
+                    text,
+                    at: schedDate,
+                    in: conversationId,
+                    replyToId: replyId,
+                    usePrivateRte: usePrte
+                )
+            }
         } else {
             let replyId = replyTarget?.id
             let usePrte = vm.canUsePrivateRte && (sendNextAsPrivateRte || conversation?.privateRteEnabled == true)
+            draftText = ""
             replyTarget = nil
+            pendingScheduleDate = nil
             Task { await vm.sendText(text, in: conversationId, replyToId: replyId, usePrivateRte: usePrte) }
         }
     }
@@ -1533,6 +1835,691 @@ private struct FullScreenPhotoViewer: View {
                     .font(.system(size: 30))
                     .foregroundStyle(.white.opacity(0.88))
                     .padding(20)
+            }
+        }
+    }
+}
+
+// MARK: - Envoi Programmé de Messages (Bulle en attente, Sélecteur Date/Heure, File d'attente & Édition)
+
+private struct ScheduledMessageBubbleCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let item: ChatMeScheduledMessage
+    let theme: ChatMeThemePreset
+    let onSendNow: () -> Void
+    let onEdit: () -> Void
+    let onCancel: () -> Void
+    let onTapImage: (URL) -> Void
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 42)
+
+            VStack(alignment: .trailing, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("Envoi programmé · \(ChatMeDateFormatter.scheduledSummaryText(from: item.scheduledForUtc))")
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        if item.isPrivateRte {
+                            Image(systemName: "key.fill")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(Color(chatMeHex: "#10B981"))
+                        }
+                    }
+                    .foregroundStyle(ChatMePalette.starAmber)
+
+                    if let reply = item.replyTo {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(reply.senderName)
+                                .font(.system(size: 11, weight: .bold))
+                            Text(reply.snippet)
+                                .font(.system(size: 11.5))
+                                .lineLimit(1)
+                                .opacity(0.85)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.07))
+                        )
+                    }
+
+                    if (item.kind == "image" || item.kind == "gif"),
+                       let url = ChatMeAPIClient.shared.resolveMediaURL(item.mediaUrl) {
+                        Button {
+                            onTapImage(url)
+                        } label: {
+                            AsyncImage(url: url) { phase in
+                                if case .success(let img) = phase {
+                                    img.resizable()
+                                        .scaledToFill()
+                                        .frame(maxWidth: 210, maxHeight: 160)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(Color.black.opacity(0.12))
+                                        .frame(width: 180, height: 110)
+                                        .overlay(ProgressView())
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    } else if item.kind == "video" {
+                        HStack(spacing: 8) {
+                            Image(systemName: "video.fill")
+                                .foregroundStyle(theme.primaryColor)
+                            Text(item.mediaName.isEmpty ? "Vidéo programmée" : item.mediaName)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if !item.body.isEmpty {
+                        Text(item.body)
+                            .font(.system(size: 15))
+                            .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            onSendNow()
+                        } label: {
+                            Label("Envoyer", systemImage: "paperplane.fill")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(theme.primaryColor)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(theme.primaryColor.opacity(0.13)))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            onEdit()
+                        } label: {
+                            Label("Modifier", systemImage: "slider.horizontal.3")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer(minLength: 4)
+
+                        Button(role: .destructive) {
+                            onCancel()
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(ChatMePalette.dangerRed)
+                                .padding(6)
+                                .background(Circle().fill(ChatMePalette.dangerRed.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 19, style: .continuous)
+                        .fill(ChatMePalette.cardBackground(for: colorScheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                .strokeBorder(
+                                    ChatMePalette.starAmber.opacity(0.72),
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                                )
+                        )
+                )
+                .contextMenu {
+                    Button {
+                        onSendNow()
+                    } label: {
+                        Label("Envoyer maintenant", systemImage: "paperplane.fill")
+                    }
+                    Button {
+                        onEdit()
+                    } label: {
+                        Label("Modifier la date ou le message", systemImage: "calendar.badge.clock")
+                    }
+                    Button(role: .destructive) {
+                        onCancel()
+                    } label: {
+                        Label("Annuler l'envoi programmé", systemImage: "trash.fill")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum ChatMeSchedulePresetHelper {
+    struct Preset: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let icon: String
+        let date: Date
+    }
+
+    static func defaultInitialDate() -> Date {
+        let raw = Date().addingTimeInterval(3600)
+        let cal = Calendar.current
+        var comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: raw)
+        let mins = comps.minute ?? 0
+        let rounded = ((mins + 4) / 5) * 5
+        if rounded >= 60 {
+            comps.minute = 0
+            return cal.date(byAdding: .hour, value: 1, to: cal.date(from: comps) ?? raw) ?? raw
+        } else {
+            comps.minute = rounded
+            return cal.date(from: comps) ?? raw
+        }
+    }
+
+    static func buildPresets() -> [Preset] {
+        let now = Date()
+        let cal = Calendar.current
+        var result: [Preset] = []
+
+        let in30m = now.addingTimeInterval(30 * 60)
+        result.append(Preset(
+            id: "in30m",
+            title: "Dans 30 min",
+            subtitle: ChatMeDateFormatter.messageClockTime(from: ChatMeDateFormatter.toUTCISOString(in30m)),
+            icon: "timer",
+            date: in30m
+        ))
+
+        if let tonight = cal.date(bySettingHour: 20, minute: 0, second: 0, of: now),
+           tonight > now.addingTimeInterval(15 * 60) {
+            result.append(Preset(
+                id: "tonight20",
+                title: "Ce soir",
+                subtitle: "20:00",
+                icon: "moon.stars.fill",
+                date: tonight
+            ))
+        }
+
+        if let tomorrowBase = cal.date(byAdding: .day, value: 1, to: now),
+           let tomorrowMorning = cal.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrowBase) {
+            result.append(Preset(
+                id: "tmrw9",
+                title: "Demain matin",
+                subtitle: "09:00",
+                icon: "sunrise.fill",
+                date: tomorrowMorning
+            ))
+        }
+
+        if let tomorrowBase = cal.date(byAdding: .day, value: 1, to: now),
+           let tomorrowEve = cal.date(bySettingHour: 19, minute: 0, second: 0, of: tomorrowBase) {
+            result.append(Preset(
+                id: "tmrw19",
+                title: "Demain soir",
+                subtitle: "19:00",
+                icon: "sunset.fill",
+                date: tomorrowEve
+            ))
+        }
+
+        var nextMonComps = DateComponents()
+        nextMonComps.weekday = 2 // Lundi
+        nextMonComps.hour = 9
+        nextMonComps.minute = 0
+        if let nextMonday = cal.nextDate(after: now, matching: nextMonComps, matchingPolicy: .nextTime) {
+            let dayFmt = DateFormatter()
+            dayFmt.locale = Locale(identifier: "fr_FR")
+            dayFmt.dateFormat = "EEE d MMM · 09:00"
+            result.append(Preset(
+                id: "mon9",
+                title: "Lundi matin",
+                subtitle: dayFmt.string(from: nextMonday),
+                icon: "calendar",
+                date: nextMonday
+            ))
+        }
+
+        return result
+    }
+}
+
+private struct ScheduleMessageComposerSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    let conversationId: Int
+    let conversationTitle: String
+    let initialText: String
+    let initialDate: Date?
+    let replyTarget: ChatMeMessage?
+    let usePrivateRte: Bool
+    let onScheduledImmediately: () -> Void
+    let onSelectDateForComposer: (Date, String) -> Void
+
+    @State private var messageText: String
+    @State private var selectedDate: Date
+    @State private var isSubmitting: Bool = false
+
+    init(
+        conversationId: Int,
+        conversationTitle: String,
+        initialText: String,
+        initialDate: Date?,
+        replyTarget: ChatMeMessage?,
+        usePrivateRte: Bool,
+        onScheduledImmediately: @escaping () -> Void,
+        onSelectDateForComposer: @escaping (Date, String) -> Void
+    ) {
+        self.conversationId = conversationId
+        self.conversationTitle = conversationTitle
+        self.initialText = initialText
+        self.initialDate = initialDate
+        self.replyTarget = replyTarget
+        self.usePrivateRte = usePrivateRte
+        self.onScheduledImmediately = onScheduledImmediately
+        self.onSelectDateForComposer = onSelectDateForComposer
+        _messageText = State(initialValue: initialText)
+        let start = initialDate ?? ChatMeSchedulePresetHelper.defaultInitialDate()
+        _selectedDate = State(initialValue: max(Date().addingTimeInterval(60), start))
+    }
+
+    private var minAllowedDate: Date {
+        Date().addingTimeInterval(60)
+    }
+
+    private var maxAllowedDate: Date {
+        Date().addingTimeInterval(86_400 * 365)
+    }
+
+    private var trimmedText: String {
+        messageText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Résumé dynamique
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle()
+                                .fill(ChatMePalette.starAmber.opacity(0.18))
+                                .frame(width: 44, height: 44)
+                            Image(systemName: "calendar.badge.clock")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(ChatMePalette.starAmber)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("À destination de \(conversationTitle)")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Text(ChatMeDateFormatter.scheduledSummaryText(for: selectedDate))
+                                .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(ChatMePalette.cardBackground(for: colorScheme))
+                    )
+
+                    // Zone de rédaction directe du message
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label("Message à envoyer", systemImage: "text.bubble.fill")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if usePrivateRte {
+                                Label("PrivateRTE", systemImage: "key.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(Color(chatMeHex: "#10B981"))
+                            }
+                        }
+
+                        TextField("Écrivez le message à envoyer plus tard…", text: $messageText, axis: .vertical)
+                            .lineLimit(3...7)
+                            .font(.system(size: 15.5))
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(ChatMePalette.cardBackground(for: colorScheme))
+                            )
+                    }
+
+                    // Raccourcis intelligents
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Raccourcis rapides", systemImage: "bolt.fill")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(.secondary)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(ChatMeSchedulePresetHelper.buildPresets()) { preset in
+                                    Button {
+                                        ChatMeHaptics.light()
+                                        selectedDate = preset.date
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: preset.icon)
+                                                    .font(.system(size: 12, weight: .bold))
+                                                    .foregroundStyle(ChatMePalette.starAmber)
+                                                Text(preset.title)
+                                                    .font(.system(size: 13, weight: .bold))
+                                                    .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                            }
+                                            Text(preset.subtitle)
+                                                .font(.system(size: 11.5, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 9)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .fill(ChatMePalette.cardBackground(for: colorScheme))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                        .stroke(
+                                                            abs(selectedDate.timeIntervalSince(preset.date)) < 60
+                                                                ? ChatMePalette.starAmber
+                                                                : Color.primary.opacity(0.08),
+                                                            lineWidth: 1.5
+                                                        )
+                                                )
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    // Calendrier & Heure précise au choix
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Date et heure exactes", systemImage: "clock.fill")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(.secondary)
+
+                        DatePicker(
+                            "Date et heure d'envoi",
+                            selection: $selectedDate,
+                            in: minAllowedDate...maxAllowedDate,
+                            displayedComponents: [.date, .hourAndMinute]
+                        )
+                        .datePickerStyle(.graphical)
+                        .environment(\.locale, Locale(identifier: "fr_FR"))
+                        .tint(ChatMePalette.electricBlue)
+                        .padding(10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(ChatMePalette.cardBackground(for: colorScheme))
+                        )
+                    }
+
+                    // Boutons d'action
+                    VStack(spacing: 10) {
+                        Button {
+                            guard !trimmedText.isEmpty, !isSubmitting else { return }
+                            isSubmitting = true
+                            let targetDate = max(Date().addingTimeInterval(15), selectedDate)
+                            Task {
+                                let ok = await vm.scheduleText(
+                                    trimmedText,
+                                    at: targetDate,
+                                    in: conversationId,
+                                    replyToId: replyTarget?.id,
+                                    usePrivateRte: usePrivateRte
+                                )
+                                isSubmitting = false
+                                if ok {
+                                    onScheduledImmediately()
+                                    dismiss()
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if isSubmitting {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Image(systemName: "calendar.badge.clock")
+                                        .font(.system(size: 16, weight: .bold))
+                                }
+                                Text("Programmer l'envoi (\(ChatMeDateFormatter.scheduledSummaryText(for: selectedDate)))")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(
+                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    .fill(trimmedText.isEmpty ? AnyShapeStyle(Color.gray.opacity(0.4)) : AnyShapeStyle(ChatMePalette.brandGradient))
+                            )
+                        }
+                        .disabled(trimmedText.isEmpty || isSubmitting)
+
+                        Button {
+                            let targetDate = max(Date().addingTimeInterval(30), selectedDate)
+                            onSelectDateForComposer(targetDate, messageText)
+                            ChatMeHaptics.light()
+                            dismiss()
+                        } label: {
+                            Label("Appliquer cet horaire à la barre de discussion (photo, GIF ou texte)", systemImage: "arrow.down.to.line.compact")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(ChatMePalette.electricBlue)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(ChatMePalette.screenBackground(for: colorScheme))
+            .navigationTitle("Envoyer plus tard")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct ScheduledMessagesQueueSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    let conversationId: Int
+    let conversationTitle: String
+    let onRequestNewScheduled: () -> Void
+    let onEditScheduled: (ChatMeScheduledMessage) -> Void
+
+    private var items: [ChatMeScheduledMessage] {
+        vm.scheduledMessagesByConversation[conversationId] ?? []
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if items.isEmpty {
+                    ContentUnavailableView(
+                        "Aucun envoi programmé",
+                        systemImage: "calendar.badge.clock",
+                        description: Text("Programmez un message pour qu'il soit envoyé automatiquement à la date et à l'heure de votre choix, même si votre iPhone est éteint.")
+                    )
+                } else {
+                    List {
+                        ForEach(items) { item in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Label(ChatMeDateFormatter.scheduledSummaryText(from: item.scheduledForUtc), systemImage: "calendar.badge.clock")
+                                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ChatMePalette.starAmber)
+                                    Spacer()
+                                    if item.isPrivateRte {
+                                        Label("PrivateRTE", systemImage: "key.fill")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundStyle(Color(chatMeHex: "#10B981"))
+                                    }
+                                }
+
+                                Text(item.body.isEmpty ? "📎 Média programmé (\(item.kind))" : item.body)
+                                    .font(.system(size: 15))
+                                    .lineLimit(4)
+
+                                HStack(spacing: 12) {
+                                    Button {
+                                        Task { await vm.sendScheduledMessageNow(scheduledId: item.id, in: conversationId) }
+                                    } label: {
+                                        Label("Envoyer maintenant", systemImage: "paperplane.fill")
+                                            .font(.system(size: 12.5, weight: .bold))
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(ChatMePalette.electricBlue)
+
+                                    Button {
+                                        onEditScheduled(item)
+                                    } label: {
+                                        Label("Modifier", systemImage: "pencil")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                    }
+                                    .buttonStyle(.bordered)
+
+                                    Spacer()
+
+                                    Button(role: .destructive) {
+                                        Task { await vm.cancelScheduledMessage(scheduledId: item.id, in: conversationId) }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                                .padding(.top, 2)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Messages programmés")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fermer") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        onRequestNewScheduled()
+                    } label: {
+                        Label("Programmer", systemImage: "plus")
+                    }
+                }
+            }
+            .task {
+                await vm.loadScheduledMessages(for: conversationId)
+            }
+        }
+    }
+}
+
+private struct EditScheduledMessageSheet: View {
+    @EnvironmentObject private var vm: ChatMeViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    let item: ChatMeScheduledMessage
+    @State private var editedBody: String
+    @State private var editedDate: Date
+    @State private var isSaving: Bool = false
+
+    init(item: ChatMeScheduledMessage) {
+        self.item = item
+        _editedBody = State(initialValue: item.body)
+        let parsed = item.scheduledDate ?? Date().addingTimeInterval(1800)
+        _editedDate = State(initialValue: max(Date().addingTimeInterval(60), parsed))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if item.kind == "text" {
+                    Section("Message") {
+                        TextField("Contenu du message…", text: $editedBody, axis: .vertical)
+                            .lineLimit(2...6)
+                    }
+                }
+
+                Section("Nouvelle date et heure d'envoi") {
+                    DatePicker(
+                        "Envoyer le",
+                        selection: $editedDate,
+                        in: Date().addingTimeInterval(60)...Date().addingTimeInterval(86_400 * 365),
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .datePickerStyle(.graphical)
+                    .environment(\.locale, Locale(identifier: "fr_FR"))
+                }
+
+                Section {
+                    Button {
+                        Task {
+                            await vm.sendScheduledMessageNow(scheduledId: item.id, in: item.conversationId)
+                            dismiss()
+                        }
+                    } label: {
+                        Label("Envoyer immédiatement maintenant", systemImage: "paperplane.fill")
+                    }
+
+                    Button(role: .destructive) {
+                        Task {
+                            await vm.cancelScheduledMessage(scheduledId: item.id, in: item.conversationId)
+                            dismiss()
+                        }
+                    } label: {
+                        Label("Annuler cet envoi programmé", systemImage: "trash.fill")
+                    }
+                }
+            }
+            .navigationTitle("Modifier la programmation")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fermer") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer") {
+                        guard !isSaving else { return }
+                        isSaving = true
+                        Task {
+                            let ok = await vm.updateScheduledMessage(
+                                scheduledId: item.id,
+                                in: item.conversationId,
+                                newBody: item.kind == "text" ? editedBody : nil,
+                                newDate: editedDate,
+                                isPrivateRte: item.isPrivateRte
+                            )
+                            isSaving = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    .fontWeight(.bold)
+                    .disabled((item.kind == "text" && editedBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || isSaving)
+                }
             }
         }
     }

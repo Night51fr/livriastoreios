@@ -380,4 +380,37 @@ public enum ChatMeDateFormatter {
         isoPlain.formatOptions = [.withInternetDateTime]
         return isoPlain.date(from: raw)
     }
+
+    public static func toUTCISOString(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+        return f.string(from: date)
+    }
+
+    public static func scheduledSummaryText(from isoString: String) -> String {
+        guard let date = parseISO(isoString) else { return isoString }
+        return scheduledSummaryText(for: date)
+    }
+
+    public static func scheduledSummaryText(for date: Date) -> String {
+        let cal = Calendar.current
+        let timeFmt = DateFormatter()
+        timeFmt.locale = Locale(identifier: "fr_FR")
+        timeFmt.dateFormat = "HH:mm"
+        let hm = timeFmt.string(from: date)
+
+        if cal.isDateInToday(date) {
+            return "Aujourd'hui à \(hm)"
+        } else if cal.isDateInTomorrow(date) {
+            return "Demain à \(hm)"
+        } else {
+            let dayFmt = DateFormatter()
+            dayFmt.locale = Locale(identifier: "fr_FR")
+            let sameYear = cal.component(.year, from: date) == cal.component(.year, from: Date())
+            dayFmt.dateFormat = sameYear ? "EEE d MMM" : "d MMM yyyy"
+            return "\(dayFmt.string(from: date)) à \(hm)"
+        }
+    }
 }

@@ -429,6 +429,12 @@ public struct ConversationsListView: View {
                             .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
                     }
 
+                    if vm.scheduledCount(for: conv.id) > 0 {
+                        Image(systemName: "clock.badge.checkmark")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(ChatMePalette.starAmber)
+                    }
+
                     Spacer()
 
                     Text(ChatMeDateFormatter.shortRelativeTime(from: conv.lastMessageAtUtc))

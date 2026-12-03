@@ -877,6 +877,72 @@ public struct ChatMeSSODiscoverResponse: Codable, Sendable {
     public var account: ChatMeCrossAppAccount?
 }
 
+public struct ChatMeScheduledMessage: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int
+    public var conversationId: Int
+    public var senderId: Int
+    public var clientMsgId: String
+    public var kind: String
+    public var body: String
+    public var mediaUrl: String
+    public var mediaName: String
+    public var mediaMime: String
+    public var mediaSize: Int64
+    public var durationSeconds: Double
+    public var replyToId: Int?
+    public var replyTo: ChatMeReplyQuote?
+    public var isPrivateRte: Bool
+    public var privateRteEnvelopeJson: String?
+    public var scheduledForUtc: String
+    public var status: String
+    public var createdAtUtc: String
+    public var updatedAtUtc: String
+
+    public var scheduledDate: Date? {
+        ChatMeDateFormatter.parseISO(scheduledForUtc)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, conversationId, senderId, clientMsgId, kind, body
+        case mediaUrl, mediaName, mediaMime, mediaSize, durationSeconds
+        case replyToId, replyTo, isPrivateRte, privateRteEnvelopeJson
+        case scheduledForUtc, status, createdAtUtc, updatedAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(Int.self, forKey: .id) ?? 0
+        conversationId = try c.decodeIfPresent(Int.self, forKey: .conversationId) ?? 0
+        senderId = try c.decodeIfPresent(Int.self, forKey: .senderId) ?? 0
+        clientMsgId = try c.decodeIfPresent(String.self, forKey: .clientMsgId) ?? ""
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "text"
+        body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        mediaUrl = try c.decodeIfPresent(String.self, forKey: .mediaUrl) ?? ""
+        mediaName = try c.decodeIfPresent(String.self, forKey: .mediaName) ?? ""
+        mediaMime = try c.decodeIfPresent(String.self, forKey: .mediaMime) ?? ""
+        mediaSize = try c.decodeIfPresent(Int64.self, forKey: .mediaSize) ?? 0
+        durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 0
+        replyToId = try c.decodeIfPresent(Int.self, forKey: .replyToId)
+        replyTo = try c.decodeIfPresent(ChatMeReplyQuote.self, forKey: .replyTo)
+        isPrivateRte = try c.decodeIfPresent(Bool.self, forKey: .isPrivateRte) ?? false
+        privateRteEnvelopeJson = try c.decodeIfPresent(String.self, forKey: .privateRteEnvelopeJson)
+        scheduledForUtc = try c.decodeIfPresent(String.self, forKey: .scheduledForUtc) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+        createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
+        updatedAtUtc = try c.decodeIfPresent(String.self, forKey: .updatedAtUtc) ?? ""
+    }
+}
+
+public struct ChatMeScheduledMessagesResponse: Codable, Sendable {
+    public var ok: Bool
+    public var error: String?
+    public var scheduled: Bool?
+    public var scheduledMessage: ChatMeScheduledMessage?
+    public var scheduledMessages: [ChatMeScheduledMessage]?
+    public var message: ChatMeMessage?
+    public var deletedId: Int?
+}
+
 public struct ChatMeBootstrapResponse: Codable, Sendable {
     public var ok: Bool
     public var me: ChatMeUser?
@@ -895,6 +961,7 @@ public struct ChatMeBootstrapResponse: Codable, Sendable {
     public var calls: [ChatMeCallRecord]
     public var news: [ChatMeNewsArticle]?
     public var starredMessageIds: [Int]
+    public var scheduledMessages: [ChatMeScheduledMessage]?
     public var themes: [ChatMeThemePreset]
     public var serverTimeUtc: String?
 }

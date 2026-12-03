@@ -67,6 +67,7 @@ public final class ChatMeViewModel: ObservableObject {
     private var pendingAdminPinNonce: String = ""
     @Published public var conversations: [ChatMeConversation] = []
     @Published public var messagesByConversation: [Int: [ChatMeMessage]] = [:]
+    @Published public var scheduledMessagesByConversation: [Int: [ChatMeScheduledMessage]] = [:]
     @Published public var contacts: [ChatMeUser] = []
     @Published public var incomingRequests: [ChatMeUser] = []
     @Published public var outgoingRequests: [ChatMeUser] = []
@@ -412,6 +413,7 @@ public final class ChatMeViewModel: ObservableObject {
         me = ChatMeUser()
         conversations = []
         messagesByConversation = [:]
+        scheduledMessagesByConversation = [:]
         contacts = []
         incomingRequests = []
         outgoingRequests = []
@@ -473,6 +475,16 @@ public final class ChatMeViewModel: ObservableObject {
             self.newsArticles = news
         }
         self.starredMessageIds = Set(boot.starredMessageIds)
+        if let rawScheduled = boot.scheduledMessages {
+            var grouped: [Int: [ChatMeScheduledMessage]] = [:]
+            for item in hydrateScheduledList(rawScheduled) {
+                grouped[item.conversationId, default: []].append(item)
+            }
+            for k in grouped.keys {
+                grouped[k]?.sort { $0.scheduledForUtc < $1.scheduledForUtc }
+            }
+            self.scheduledMessagesByConversation = grouped
+        }
         if !boot.themes.isEmpty {
             self.themes = boot.themes
         }
@@ -533,6 +545,15 @@ public final class ChatMeViewModel: ObservableObject {
             list[idx].body = "Ce message a été retiré"
             list[idx].mediaUrl = ""
             messagesByConversation[decoded.conversationId] = list
+
+        case "scheduled.updated":
+            struct ScheduledSyncPayload: Decodable {
+                let conversationId: Int
+                let scheduledMessages: [ChatMeScheduledMessage]
+            }
+            guard let decoded = try? decoder.decode(ScheduledSyncPayload.self, from: frame.rawDataJSON) else { return }
+            let hydrated = hydrateScheduledList(decoded.scheduledMessages)
+            scheduledMessagesByConversation[decoded.conversationId] = hydrated
 
         case "conversation.read":
             struct ReadPayload: Decodable {
@@ -722,6 +743,7 @@ public final class ChatMeViewModel: ObservableObject {
                     ChatMeNotificationManager.shared.noteLatestMessageId(maxId)
                 }
             }
+            await loadScheduledMessages(for: conversationId)
             await markConversationRead(conversationId)
         } catch {}
     }
@@ -753,6 +775,7 @@ public final class ChatMeViewModel: ObservableObject {
                     await refreshConversationHeader(conversationId)
                 }
             }
+            await loadScheduledMessages(for: conversationId)
         } catch {}
     }
 
@@ -802,6 +825,243 @@ public final class ChatMeViewModel: ObservableObject {
             if let msg = res.message {
                 appendOrReplaceMessage(msg, in: conversationId)
                 await refreshConversationHeader(conversationId)
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Envoi Programmé de Messages (date et heure au choix de l'utilisateur)
+
+    private func hydrateScheduledList(_ items: [ChatMeScheduledMessage]) -> [ChatMeScheduledMessage] {
+        var out = items
+        for i in out.indices {
+            if out[i].isPrivateRte,
+               let rawEnv = out[i].privateRteEnvelopeJson,
+               !rawEnv.isEmpty,
+               let plain = ChatMePrivateRteCrypto.shared.decryptChatEnvelope(rawEnv) {
+                out[i].body = plain
+            }
+        }
+        out.sort { $0.scheduledForUtc < $1.scheduledForUtc }
+        return out
+    }
+
+    public func scheduledCount(for conversationId: Int) -> Int {
+        scheduledMessagesByConversation[conversationId]?.count ?? 0
+    }
+
+    public func loadScheduledMessages(for conversationId: Int) async {
+        guard isAuthenticated else { return }
+        if let res: ChatMeScheduledMessagesResponse = try? await api.getJSON("/conversations/\(conversationId)/scheduled-messages"),
+           res.ok,
+           let list = res.scheduledMessages {
+            let hydrated = hydrateScheduledList(list)
+            if scheduledMessagesByConversation[conversationId] != hydrated {
+                scheduledMessagesByConversation[conversationId] = hydrated
+            }
+        }
+    }
+
+    @discardableResult
+    public func scheduleText(
+        _ text: String,
+        at scheduledDate: Date,
+        in conversationId: Int,
+        replyToId: Int? = nil,
+        usePrivateRte: Bool = false
+    ) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let clientMsgId = UUID().uuidString.lowercased()
+        let convUsesPrte = conversations.first(where: { $0.id == conversationId })?.privateRteEnabled ?? false
+        let shouldSealPrivateRte = canUsePrivateRte && (usePrivateRte || convUsesPrte)
+        let isoUtc = ChatMeDateFormatter.toUTCISOString(scheduledDate)
+
+        do {
+            var payload: [String: Any] = [
+                "kind": "text",
+                "clientMsgId": clientMsgId,
+                "scheduledAtUtc": isoUtc
+            ]
+            if let replyToId { payload["replyToId"] = replyToId }
+
+            if shouldSealPrivateRte {
+                let prteEnv = try await ChatMePrivateRteCrypto.shared.sealChatMessage(
+                    userId: me.id,
+                    senderEmail: me.email.isEmpty ? me.vipleMail : me.email,
+                    conversationId: conversationId,
+                    plainText: trimmed
+                )
+                payload["privateRteEnvelope"] = prteEnv
+            } else {
+                payload["body"] = trimmed
+            }
+
+            let res: ChatMeScheduledMessagesResponse = try await api.postJSON("/conversations/\(conversationId)/scheduled-messages", body: payload)
+            guard res.ok else {
+                showToast(res.error ?? "Impossible de programmer ce message.")
+                return false
+            }
+            if let list = res.scheduledMessages {
+                scheduledMessagesByConversation[conversationId] = hydrateScheduledList(list)
+            } else {
+                await loadScheduledMessages(for: conversationId)
+            }
+            ChatMeHaptics.success()
+            showToast("Message programmé pour \(ChatMeDateFormatter.scheduledSummaryText(for: scheduledDate))")
+            return true
+        } catch {
+            showToast(error.localizedDescription)
+            return false
+        }
+    }
+
+    public func schedulePhotoOrVideo(
+        data: Data,
+        fileName: String,
+        mimeType: String,
+        explicitKind: String? = nil,
+        caption: String,
+        at scheduledDate: Date,
+        in conversationId: Int,
+        replyToId: Int? = nil
+    ) async {
+        let inferredKind: String = {
+            if let explicitKind, !explicitKind.isEmpty { return explicitKind }
+            let lowerMime = mimeType.lowercased()
+            let lowerName = fileName.lowercased()
+            if lowerMime == "image/gif" || lowerName.hasSuffix(".gif") { return "gif" }
+            if lowerMime.hasPrefix("video/") || lowerName.hasSuffix(".mp4") || lowerName.hasSuffix(".mov") || lowerName.hasSuffix(".m4v") {
+                return "video"
+            }
+            return "image"
+        }()
+
+        do {
+            let uploaded = try await api.uploadMediaMultipart(
+                fileData: data,
+                fileName: fileName,
+                mimeType: mimeType,
+                fields: ["kind": inferredKind]
+            )
+            guard uploaded.ok, let mediaUrl = uploaded.mediaUrl, !mediaUrl.isEmpty else {
+                showToast(uploaded.error ?? "Échec de l'envoi du média.")
+                return
+            }
+
+            var payload: [String: Any] = [
+                "kind": uploaded.kind ?? inferredKind,
+                "body": caption,
+                "mediaUrl": mediaUrl,
+                "mediaName": fileName,
+                "mediaMime": mimeType,
+                "mediaSize": data.count,
+                "clientMsgId": UUID().uuidString.lowercased(),
+                "scheduledAtUtc": ChatMeDateFormatter.toUTCISOString(scheduledDate)
+            ]
+            if let replyToId { payload["replyToId"] = replyToId }
+
+            let res: ChatMeScheduledMessagesResponse = try await api.postJSON("/conversations/\(conversationId)/scheduled-messages", body: payload)
+            if res.ok {
+                if let list = res.scheduledMessages {
+                    scheduledMessagesByConversation[conversationId] = hydrateScheduledList(list)
+                } else {
+                    await loadScheduledMessages(for: conversationId)
+                }
+                ChatMeHaptics.success()
+                showToast("Média programmé pour \(ChatMeDateFormatter.scheduledSummaryText(for: scheduledDate))")
+            } else {
+                showToast(res.error ?? "Impossible de programmer ce média.")
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    @discardableResult
+    public func updateScheduledMessage(
+        scheduledId: Int,
+        in conversationId: Int,
+        newBody: String?,
+        newDate: Date?,
+        isPrivateRte: Bool = false
+    ) async -> Bool {
+        var payload: [String: Any] = [:]
+        if let newDate {
+            payload["scheduledAtUtc"] = ChatMeDateFormatter.toUTCISOString(newDate)
+        }
+        do {
+            if let newBody {
+                let clean = newBody.trimmingCharacters(in: .whitespacesAndNewlines)
+                if isPrivateRte && canUsePrivateRte {
+                    let prteEnv = try await ChatMePrivateRteCrypto.shared.sealChatMessage(
+                        userId: me.id,
+                        senderEmail: me.email.isEmpty ? me.vipleMail : me.email,
+                        conversationId: conversationId,
+                        plainText: clean
+                    )
+                    payload["privateRteEnvelope"] = prteEnv
+                } else {
+                    payload["body"] = clean
+                }
+            }
+
+            let res: ChatMeScheduledMessagesResponse = try await api.postJSON("/scheduled-messages/\(scheduledId)/update", body: payload)
+            guard res.ok else {
+                showToast(res.error ?? "Modification impossible.")
+                return false
+            }
+            if let list = res.scheduledMessages {
+                scheduledMessagesByConversation[conversationId] = hydrateScheduledList(list)
+            } else {
+                await loadScheduledMessages(for: conversationId)
+            }
+            ChatMeHaptics.light()
+            showToast("Envoi programmé mis à jour")
+            return true
+        } catch {
+            showToast(error.localizedDescription)
+            return false
+        }
+    }
+
+    public func sendScheduledMessageNow(scheduledId: Int, in conversationId: Int) async {
+        do {
+            let res: ChatMeScheduledMessagesResponse = try await api.postJSON("/scheduled-messages/\(scheduledId)/send-now", body: [:])
+            guard res.ok else {
+                showToast(res.error ?? "Impossible d'envoyer maintenant.")
+                return
+            }
+            if let list = res.scheduledMessages {
+                scheduledMessagesByConversation[conversationId] = hydrateScheduledList(list)
+            } else {
+                await loadScheduledMessages(for: conversationId)
+            }
+            if let sent = res.message {
+                appendOrReplaceMessage(sent, in: conversationId)
+                await refreshConversationHeader(conversationId)
+            }
+            ChatMeHaptics.success()
+            showToast("Message envoyé maintenant")
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func cancelScheduledMessage(scheduledId: Int, in conversationId: Int) async {
+        do {
+            let res: ChatMeScheduledMessagesResponse = try await api.postJSON("/scheduled-messages/\(scheduledId)/cancel", body: [:])
+            if res.ok {
+                if let list = res.scheduledMessages {
+                    scheduledMessagesByConversation[conversationId] = hydrateScheduledList(list)
+                } else {
+                    scheduledMessagesByConversation[conversationId]?.removeAll { $0.id == scheduledId }
+                }
+                ChatMeHaptics.light()
+                showToast("Envoi programmé annulé")
+            } else {
+                showToast(res.error ?? "Annulation impossible.")
             }
         } catch {
             showToast(error.localizedDescription)
@@ -860,6 +1120,36 @@ public final class ChatMeViewModel: ObservableObject {
             if let msg = res.message {
                 appendOrReplaceMessage(msg, in: conversationId)
                 await refreshConversationHeader(conversationId)
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    public func scheduleCatalogGif(_ gif: ChatMeGifItem, at scheduledDate: Date, in conversationId: Int, replyToId: Int? = nil) async {
+        var payload: [String: Any] = [
+            "kind": "gif",
+            "body": "",
+            "mediaUrl": gif.url,
+            "mediaName": "\(gif.id).gif",
+            "mediaMime": "image/gif",
+            "clientMsgId": UUID().uuidString.lowercased(),
+            "scheduledAtUtc": ChatMeDateFormatter.toUTCISOString(scheduledDate)
+        ]
+        if let replyToId { payload["replyToId"] = replyToId }
+
+        do {
+            let res: ChatMeScheduledMessagesResponse = try await api.postJSON("/conversations/\(conversationId)/scheduled-messages", body: payload)
+            if res.ok {
+                if let list = res.scheduledMessages {
+                    scheduledMessagesByConversation[conversationId] = hydrateScheduledList(list)
+                } else {
+                    await loadScheduledMessages(for: conversationId)
+                }
+                ChatMeHaptics.success()
+                showToast("GIF programmé pour \(ChatMeDateFormatter.scheduledSummaryText(for: scheduledDate))")
+            } else {
+                showToast(res.error ?? "Impossible de programmer ce GIF.")
             }
         } catch {
             showToast(error.localizedDescription)
