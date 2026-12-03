@@ -670,7 +670,7 @@ public struct ChatMeCommunitiesSectionView: View {
                         } label: {
                             Text(comm.isJoined ? "Membre" : "Rejoindre")
                                 .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(comm.isJoined ? .secondary : .white)
+                                .foregroundStyle(comm.isJoined ? Color.secondary : Color.white)
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 6)
                                 .background(

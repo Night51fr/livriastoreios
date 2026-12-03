@@ -551,9 +551,9 @@ private struct ChatMeShareClipToChatSheet: View {
             List(vm.conversations.filter { !$0.isReadOnly }) { conv in
                 Button {
                     Task {
-                        await vm.sendTextMessage(
-                            conversationId: conv.id,
-                            text: "🎬 Clip partagé par @\(clip.author?.handle ?? "membre") : \(clip.caption.isEmpty ? clip.soundTitle : clip.caption) — \(clip.videoUrl)"
+                        await vm.sendText(
+                            "🎬 Clip partagé par @\(clip.author?.handle ?? "membre") : \(clip.caption.isEmpty ? clip.soundTitle : clip.caption) — \(clip.videoUrl)",
+                            in: conv.id
                         )
                         dismiss()
                     }
