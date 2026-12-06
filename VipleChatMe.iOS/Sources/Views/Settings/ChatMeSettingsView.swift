@@ -6,13 +6,17 @@ import PhotosUI
 private enum ChatMeSettingsModalRoute: String, Identifiable {
     case multiAccount
     case gamerHub
+    case appThemes
 
     var id: String { rawValue }
 }
 
 public struct ChatMeSettingsView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
+    @EnvironmentObject private var themeManager: ChatMeAppThemeManager
     @Environment(\.colorScheme) private var colorScheme
+
+    public var onCloseFullScreen: (() -> Void)? = nil
 
     @State private var selectedAvatarItem: PhotosPickerItem? = nil
     @State private var showingSignOutConfirm: Bool = false
@@ -22,7 +26,9 @@ public struct ChatMeSettingsView: View {
     @State private var onlineVisible: Bool = true
     @State private var locationSharing: Bool = false
 
-    public init() {}
+    public init(onCloseFullScreen: (() -> Void)? = nil) {
+        self.onCloseFullScreen = onCloseFullScreen
+    }
 
     public var body: some View {
         NavigationStack {
@@ -57,6 +63,28 @@ public struct ChatMeSettingsView: View {
                                 .environmentObject(vm)
                         } label: {
                             Label("Aperçu de mon profil public", systemImage: "person.crop.rectangle.stack.fill")
+                        }
+
+                        Button {
+                            activeSettingsSheet = .appThemes
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "paintpalette.fill")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Thèmes de l'application")
+                                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                                        .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
+                                    Text("\(themeManager.activeTheme.name) · Lisibilité 100 % garantie")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                            }
                         }
 
                         Button {
@@ -426,7 +454,7 @@ public struct ChatMeSettingsView: View {
                             HStack {
                                 Label("Mises à jour", systemImage: "sparkles.rectangle.stack.fill")
                                 Spacer()
-                                Text("2026.12.5 (IntuitivUpdate)")
+                                Text("2026.12.6")
                                     .font(.system(size: 11, weight: .bold, design: .rounded))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -449,7 +477,7 @@ public struct ChatMeSettingsView: View {
                                 }
                             }
                         } footer: {
-                            Text("Viple ChatMe pour iOS · 2026.12.5 (IntuitivUpdate) (build 21)")
+                            Text("Viple ChatMe pour iOS · 2026.12.6 (build 22)")
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding(.top, 8)
                         }
@@ -459,6 +487,22 @@ public struct ChatMeSettingsView: View {
                 .scrollContentBackground(.hidden)
             }
             .navigationTitle("Réglages")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let onCloseFullScreen {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onCloseFullScreen) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 15, weight: .bold))
+                                Text("Retour")
+                                    .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(ChatMePalette.electricBlue)
+                        }
+                    }
+                }
+            }
             .onAppear {
                 readReceipts = vm.me.readReceiptsEnabled
                 onlineVisible = vm.me.onlineVisible
@@ -476,14 +520,22 @@ public struct ChatMeSettingsView: View {
                 StoryComposerSheet()
                     .environmentObject(vm)
             }
-            .sheet(item: $activeSettingsSheet) { route in
+            .fullScreenCover(item: $activeSettingsSheet) { route in
                 switch route {
                 case .multiAccount:
-                    MultiAccountSwitcherSheet()
-                        .environmentObject(vm)
+                    ChatMeFullScreenContainer(title: "Comptes Viple", onBack: { activeSettingsSheet = nil }) {
+                        MultiAccountSwitcherSheet()
+                    }
+                    .environmentObject(vm)
+                    .environmentObject(themeManager)
                 case .gamerHub:
-                    CenelisGamerHubWizardAndEditorSheet()
+                    ChatMeGamerCustomizationStudioView(onBack: { activeSettingsSheet = nil })
                         .environmentObject(vm)
+                        .environmentObject(themeManager)
+                case .appThemes:
+                    ChatMeAppThemeStudioFullScreenView(onBack: { activeSettingsSheet = nil })
+                        .environmentObject(vm)
+                        .environmentObject(themeManager)
                 }
             }
             .onChange(of: selectedAvatarItem) { _, item in
@@ -1995,6 +2047,39 @@ public struct ChatMeFeatureAddonsListView: View {
                                     .foregroundStyle(isOtpOn ? ChatMePalette.onlineGreen : .secondary)
                             }
                             Text("Réception en .mrte chiffré dans ChatMe, logo BIMI, suppression à 10 min & restauration mail")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                NavigationLink {
+                    ChatMeNewswireAddonDetailView()
+                        .environmentObject(vm)
+                } label: {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color(chatMeHex: "#145346").opacity(0.18))
+                                .frame(width: 44, height: 44)
+                            Image(systemName: "building.columns.fill")
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundStyle(Color(chatMeHex: "#145346"))
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("Cenelis Newswire")
+                                    .font(.system(size: 16, weight: .black, design: .rounded))
+                                Text("Officiel")
+                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                                    .foregroundStyle(ChatMePalette.electricBlue)
+                            }
+                            Text("Canal officiel regroupant toutes les actualités Cenelis reçues par mail")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                         }

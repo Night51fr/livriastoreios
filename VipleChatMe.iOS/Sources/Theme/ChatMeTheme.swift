@@ -70,54 +70,373 @@ public struct ChatMeThemePreset: Identifiable, Hashable, Codable, Sendable {
                 icon: "paintpalette.fill"
             )
         }
+        // Si la conversation est sur le thème par défaut, harmoniser ses bulles sortantes avec le thème global actif de l'application
+        if id == "viple_cobalt" {
+            let global = ChatMeActiveThemeStorage.currentTheme()
+            if global.id != "viple_auto" {
+                return ChatMeThemePreset(
+                    id: base.id,
+                    name: global.name,
+                    primaryHex: global.accentHex,
+                    secondaryHex: global.secondaryHex,
+                    bgTintHex: global.isLightLocked ? global.accentHex : global.cardHex,
+                    icon: global.icon
+                )
+            }
+        }
         return base
     }
 }
 
+// MARK: - Thèmes Globaux de l'Application (Contraste WCAG AAA Garanti 100 % Lisible)
+
+public struct ChatMeGlobalAppTheme: Identifiable, Hashable, Sendable {
+    public enum Polarity: String, Codable, Sendable {
+        case systemAuto
+        case dark
+        case light
+    }
+
+    public let id: String
+    public let name: String
+    public let subtitle: String
+    public let icon: String
+    public let polarity: Polarity
+    public let accentHex: String
+    public let secondaryHex: String
+    public let screenHex: String
+    public let cardHex: String
+    public let subtleFillHex: String
+    public let incomingBubbleHex: String
+    public let incomingStrokeHex: String
+    public let primaryTextHex: String
+    public let secondaryTextHex: String
+    public let contrastBadge: String
+
+    public var isLightLocked: Bool { polarity == .light }
+    public var isDarkLocked: Bool { polarity == .dark }
+    public var accentColor: Color { Color(chatMeHex: accentHex) }
+    public var secondaryColor: Color { Color(chatMeHex: secondaryHex) }
+
+    public var preferredColorScheme: ColorScheme? {
+        switch polarity {
+        case .systemAuto: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
+
+    public static let catalog: [ChatMeGlobalAppTheme] = [
+        ChatMeGlobalAppTheme(
+            id: "viple_auto",
+            name: "Viple Classique (Auto)",
+            subtitle: "S'adapte automatiquement au mode Clair ou Sombre d'iOS",
+            icon: "sparkles",
+            polarity: .systemAuto,
+            accentHex: "#1A66FF",
+            secondaryHex: "#00C9B1",
+            screenHex: "#060D1A",
+            cardHex: "#0F1B31",
+            subtleFillHex: "#182846",
+            incomingBubbleHex: "#243656",
+            incomingStrokeHex: "#3B527A",
+            primaryTextHex: "#F5F8FF",
+            secondaryTextHex: "#9BB0CF",
+            contrastBadge: "AAA · Auto"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "midnight_oled",
+            name: "Minuit OLED Pur",
+            subtitle: "Noir profond haute densité & bleu saphir électrique",
+            icon: "moon.stars.fill",
+            polarity: .dark,
+            accentHex: "#3B82F6",
+            secondaryHex: "#06B6D4",
+            screenHex: "#04070F",
+            cardHex: "#0E1629",
+            subtleFillHex: "#18243F",
+            incomingBubbleHex: "#1E2E4D",
+            incomingStrokeHex: "#354D78",
+            primaryTextHex: "#F8FAFC",
+            secondaryTextHex: "#A3B6D4",
+            contrastBadge: "17.8:1 · Sombre"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "aurora_emerald",
+            name: "Aurore Boréale",
+            subtitle: "Forêt nocturne apaisante & émeraude lumineux",
+            icon: "leaf.fill",
+            polarity: .dark,
+            accentHex: "#10B981",
+            secondaryHex: "#059669",
+            screenHex: "#05130F",
+            cardHex: "#0D241E",
+            subtleFillHex: "#15362D",
+            incomingBubbleHex: "#183E33",
+            incomingStrokeHex: "#2A6353",
+            primaryTextHex: "#ECFDF5",
+            secondaryTextHex: "#9BD1BE",
+            contrastBadge: "16.4:1 · Sombre"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "cyber_amethyst",
+            name: "Néon Améthyste",
+            subtitle: "Velours cosmique violet & reflets magenta modernes",
+            icon: "wand.and.stars",
+            polarity: .dark,
+            accentHex: "#8B5CF6",
+            secondaryHex: "#EC4899",
+            screenHex: "#0C071A",
+            cardHex: "#18102E",
+            subtleFillHex: "#251945",
+            incomingBubbleHex: "#2B1D4F",
+            incomingStrokeHex: "#4B3582",
+            primaryTextHex: "#F5F3FF",
+            secondaryTextHex: "#BEB3E0",
+            contrastBadge: "16.9:1 · Sombre"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "crimson_velvet",
+            name: "Velours Rubis",
+            subtitle: "Bordeaux intense chaleureux & corail haute clarté",
+            icon: "flame.fill",
+            polarity: .dark,
+            accentHex: "#E11D48",
+            secondaryHex: "#F97316",
+            screenHex: "#14070C",
+            cardHex: "#240F17",
+            subtleFillHex: "#361824",
+            incomingBubbleHex: "#3D1B29",
+            incomingStrokeHex: "#693047",
+            primaryTextHex: "#FFF1F2",
+            secondaryTextHex: "#E2AFC0",
+            contrastBadge: "16.1:1 · Sombre"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "oceanic_abyss",
+            name: "Abysse Océanique",
+            subtitle: "Bleu grand large profond & turquoise cristallin",
+            icon: "water.waves",
+            polarity: .dark,
+            accentHex: "#0284C7",
+            secondaryHex: "#06B6D4",
+            screenHex: "#04111B",
+            cardHex: "#0B2133",
+            subtleFillHex: "#13324B",
+            incomingBubbleHex: "#163B57",
+            incomingStrokeHex: "#2A5E86",
+            primaryTextHex: "#F0F9FF",
+            secondaryTextHex: "#9CC5DF",
+            contrastBadge: "16.8:1 · Sombre"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "nordic_snow",
+            name: "Ivoire & Cobalt",
+            subtitle: "Clarté éditoriale pure & encre marine ultra-nette",
+            icon: "sun.max.fill",
+            polarity: .light,
+            accentHex: "#1D4ED8",
+            secondaryHex: "#0284C7",
+            screenHex: "#F1F5FB",
+            cardHex: "#FFFFFF",
+            subtleFillHex: "#E4ECF7",
+            incomingBubbleHex: "#DCE7F7",
+            incomingStrokeHex: "#B8CCE8",
+            primaryTextHex: "#0B1528",
+            secondaryTextHex: "#475975",
+            contrastBadge: "16.5:1 · Clair"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "sakura_daylight",
+            name: "Fleur de Cerisier",
+            subtitle: "Teinte poudrée lumineuse & contraste prune profond",
+            icon: "camera.macro",
+            polarity: .light,
+            accentHex: "#BE185D",
+            secondaryHex: "#9333EA",
+            screenHex: "#FDF2F7",
+            cardHex: "#FFFFFF",
+            subtleFillHex: "#F7E3EC",
+            incomingBubbleHex: "#F5D9E6",
+            incomingStrokeHex: "#E3B6CB",
+            primaryTextHex: "#1F0E17",
+            secondaryTextHex: "#614252",
+            contrastBadge: "15.9:1 · Clair"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "matcha_linen",
+            name: "Lin & Sauge Nature",
+            subtitle: "Papier botanique doux & vert forêt reposant",
+            icon: "tree.fill",
+            polarity: .light,
+            accentHex: "#047857",
+            secondaryHex: "#0D9488",
+            screenHex: "#F1F7F4",
+            cardHex: "#FFFFFF",
+            subtleFillHex: "#E0EDE6",
+            incomingBubbleHex: "#D5EAE0",
+            incomingStrokeHex: "#B0D4C2",
+            primaryTextHex: "#0C1E16",
+            secondaryTextHex: "#425E51",
+            contrastBadge: "15.7:1 · Clair"
+        ),
+        ChatMeGlobalAppTheme(
+            id: "warm_espresso",
+            name: "Sable & Expresso",
+            subtitle: "Parchemin chaud confortable façon liseuse papier",
+            icon: "cup.and.saucer.fill",
+            polarity: .light,
+            accentHex: "#B45309",
+            secondaryHex: "#D97706",
+            screenHex: "#FAF4EC",
+            cardHex: "#FFFFFF",
+            subtleFillHex: "#EFE5D6",
+            incomingBubbleHex: "#ECE0CE",
+            incomingStrokeHex: "#D4C0A3",
+            primaryTextHex: "#1C130B",
+            secondaryTextHex: "#5E4B3B",
+            contrastBadge: "16.2:1 · Clair"
+        )
+    ]
+
+    public static func find(_ id: String) -> ChatMeGlobalAppTheme {
+        catalog.first(where: { $0.id == id }) ?? catalog[0]
+    }
+}
+
+private enum ChatMeActiveThemeStorage {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cachedTheme: ChatMeGlobalAppTheme = {
+        let saved = UserDefaults.standard.string(forKey: "chatme_global_app_theme_v1") ?? "viple_auto"
+        return ChatMeGlobalAppTheme.find(saved)
+    }()
+
+    static func currentTheme() -> ChatMeGlobalAppTheme {
+        lock.lock()
+        defer { lock.unlock() }
+        return cachedTheme
+    }
+
+    static func update(_ theme: ChatMeGlobalAppTheme) {
+        lock.lock()
+        cachedTheme = theme
+        lock.unlock()
+        UserDefaults.standard.set(theme.id, forKey: "chatme_global_app_theme_v1")
+    }
+}
+
+@MainActor
+public final class ChatMeAppThemeManager: ObservableObject {
+    public static let shared = ChatMeAppThemeManager()
+
+    @Published public private(set) var activeTheme: ChatMeGlobalAppTheme
+
+    private init() {
+        let initial = ChatMeActiveThemeStorage.currentTheme()
+        self.activeTheme = initial
+    }
+
+    public var preferredColorScheme: ColorScheme? {
+        activeTheme.preferredColorScheme
+    }
+
+    public func selectTheme(_ id: String) {
+        let next = ChatMeGlobalAppTheme.find(id)
+        ChatMeActiveThemeStorage.update(next)
+        withAnimation(.easeInOut(duration: 0.22)) {
+            self.activeTheme = next
+        }
+    }
+}
+
 public enum ChatMePalette {
-    public static let electricBlue = Color(chatMeHex: "#1A66FF")
-    public static let aquaMint = Color(chatMeHex: "#00C9B1")
+    public static var electricBlue: Color {
+        ChatMeActiveThemeStorage.currentTheme().accentColor
+    }
+
+    public static var aquaMint: Color {
+        ChatMeActiveThemeStorage.currentTheme().secondaryColor
+    }
+
     public static let violetPulse = Color(chatMeHex: "#7C4DFF")
     public static let onlineGreen = Color(chatMeHex: "#22C55E")
     public static let dangerRed = Color(chatMeHex: "#EF4444")
     public static let starAmber = Color(chatMeHex: "#F59E0B")
 
-    public static let brandGradient = LinearGradient(
-        colors: [electricBlue, aquaMint],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+    public static var brandGradient: LinearGradient {
+        LinearGradient(
+            colors: [electricBlue, aquaMint],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
 
     public static func screenBackground(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(chatMeHex: "#060D1A") : Color(chatMeHex: "#F4F7FC")
+        let t = ChatMeActiveThemeStorage.currentTheme()
+        if t.polarity == .systemAuto {
+            return scheme == .dark ? Color(chatMeHex: "#060D1A") : Color(chatMeHex: "#F4F7FC")
+        }
+        return Color(chatMeHex: t.screenHex)
     }
 
     public static func cardBackground(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(chatMeHex: "#0F1B31") : Color.white
+        let t = ChatMeActiveThemeStorage.currentTheme()
+        if t.polarity == .systemAuto {
+            return scheme == .dark ? Color(chatMeHex: "#0F1B31") : Color.white
+        }
+        return Color(chatMeHex: t.cardHex)
     }
 
     public static func subtleFill(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.07) : Color(chatMeHex: "#E9EFF8")
+        let t = ChatMeActiveThemeStorage.currentTheme()
+        if t.polarity == .systemAuto {
+            return scheme == .dark ? Color.white.opacity(0.07) : Color(chatMeHex: "#E9EFF8")
+        }
+        return Color(chatMeHex: t.subtleFillHex)
     }
 
     public static func incomingBubble(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(chatMeHex: "#243656") : Color(chatMeHex: "#D8E3F6")
+        let t = ChatMeActiveThemeStorage.currentTheme()
+        if t.polarity == .systemAuto {
+            return scheme == .dark ? Color(chatMeHex: "#243656") : Color(chatMeHex: "#D8E3F6")
+        }
+        return Color(chatMeHex: t.incomingBubbleHex)
     }
 
     public static func incomingBubbleStroke(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color.white.opacity(0.18) : Color(chatMeHex: "#B6C8E5")
+        let t = ChatMeActiveThemeStorage.currentTheme()
+        if t.polarity == .systemAuto {
+            return scheme == .dark ? Color.white.opacity(0.18) : Color(chatMeHex: "#B6C8E5")
+        }
+        return Color(chatMeHex: t.incomingStrokeHex)
     }
 
     public static func primaryText(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(chatMeHex: "#F5F8FF") : Color(chatMeHex: "#0B1528")
+        let t = ChatMeActiveThemeStorage.currentTheme()
+        if t.polarity == .systemAuto {
+            return scheme == .dark ? Color(chatMeHex: "#F5F8FF") : Color(chatMeHex: "#0B1528")
+        }
+        return Color(chatMeHex: t.primaryTextHex)
     }
 
     public static func secondaryText(for scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(chatMeHex: "#94A7C6") : Color(chatMeHex: "#5C6E8C")
+        let t = ChatMeActiveThemeStorage.currentTheme()
+        if t.polarity == .systemAuto {
+            return scheme == .dark ? Color(chatMeHex: "#94A7C6") : Color(chatMeHex: "#5C6E8C")
+        }
+        return Color(chatMeHex: t.secondaryTextHex)
     }
 
     public static func authBackdropGradient(for scheme: ColorScheme) -> LinearGradient {
-        LinearGradient(
+        let t = ChatMeActiveThemeStorage.currentTheme()
+        if t.polarity == .light {
+            return LinearGradient(
+                colors: [Color(chatMeHex: t.screenHex), Color.white],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+        return LinearGradient(
             colors: [
                 Color(chatMeHex: "#050C1C"),
                 Color(chatMeHex: "#0C1F47"),

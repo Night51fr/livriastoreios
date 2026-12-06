@@ -98,6 +98,12 @@ public struct ChatMeGamerHubProfile: Codable, Hashable, Sendable {
     public var ownsLisLife: Bool
     public var dlcs: [String]
     public var rpCharacter: ChatMeGamerRpCharacter?
+    public var auraTheme: String
+    public var cardStyle: String
+    public var gamerTitleBadge: String
+    public var setupSpecs: String
+    public var platformTags: [String: String]
+    public var favoriteGamesDetailed: [ChatMeFavoriteGameItem]
 
     public init(
         hasProfile: Bool = false,
@@ -117,7 +123,13 @@ public struct ChatMeGamerHubProfile: Codable, Hashable, Sendable {
         level: Int = 1,
         ownsLisLife: Bool = false,
         dlcs: [String] = [],
-        rpCharacter: ChatMeGamerRpCharacter? = nil
+        rpCharacter: ChatMeGamerRpCharacter? = nil,
+        auraTheme: String = "cyber_cobalt",
+        cardStyle: String = "holographic",
+        gamerTitleBadge: String = "Joueur Cenelis",
+        setupSpecs: String = "",
+        platformTags: [String: String] = [:],
+        favoriteGamesDetailed: [ChatMeFavoriteGameItem] = []
     ) {
         self.hasProfile = hasProfile
         self.gamerHandle = gamerHandle
@@ -137,12 +149,19 @@ public struct ChatMeGamerHubProfile: Codable, Hashable, Sendable {
         self.ownsLisLife = ownsLisLife
         self.dlcs = dlcs
         self.rpCharacter = rpCharacter
+        self.auraTheme = auraTheme
+        self.cardStyle = cardStyle
+        self.gamerTitleBadge = gamerTitleBadge
+        self.setupSpecs = setupSpecs
+        self.platformTags = platformTags
+        self.favoriteGamesDetailed = favoriteGamesDetailed
     }
 
     enum CodingKeys: String, CodingKey {
         case hasProfile, gamerHandle, displayName, avatarUrl, bannerColor, bio, statusText
         case gamerMotto, playstyleTag, platforms, favoriteGenres, favoriteGames
         case isOnlineInGame, xp, level, ownsLisLife, dlcs, rpCharacter
+        case auraTheme, cardStyle, gamerTitleBadge, setupSpecs, platformTags, favoriteGamesDetailed
     }
 
     public init(from decoder: Decoder) throws {
@@ -165,6 +184,12 @@ public struct ChatMeGamerHubProfile: Codable, Hashable, Sendable {
         ownsLisLife = try c.decodeIfPresent(Bool.self, forKey: .ownsLisLife) ?? false
         dlcs = try c.decodeIfPresent([String].self, forKey: .dlcs) ?? []
         rpCharacter = try c.decodeIfPresent(ChatMeGamerRpCharacter.self, forKey: .rpCharacter)
+        auraTheme = try c.decodeIfPresent(String.self, forKey: .auraTheme) ?? "cyber_cobalt"
+        cardStyle = try c.decodeIfPresent(String.self, forKey: .cardStyle) ?? "holographic"
+        gamerTitleBadge = try c.decodeIfPresent(String.self, forKey: .gamerTitleBadge) ?? "Joueur Cenelis"
+        setupSpecs = try c.decodeIfPresent(String.self, forKey: .setupSpecs) ?? ""
+        platformTags = try c.decodeIfPresent([String: String].self, forKey: .platformTags) ?? [:]
+        favoriteGamesDetailed = try c.decodeIfPresent([ChatMeFavoriteGameItem].self, forKey: .favoriteGamesDetailed) ?? []
     }
 }
 
@@ -677,6 +702,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
     public var isChannel: Bool { kind == "channel" }
     public var isOtpService: Bool { kind == "service_otp" }
     public var isDeliveryService: Bool { kind == "service_delivery" }
+    public var isNewswireService: Bool { kind == "service_newswire" }
     public var hasActiveEphemeralMode: Bool { ephemeralMode == "after_read" || ephemeralMode == "24h" }
     public var hasActiveGroupCall: Bool { !activeGroupCallRoom.isEmpty }
     public var canModerateGroup: Bool { myRole == "admin" || myRole == "owner" || myRole == "moderator" }
@@ -719,7 +745,7 @@ public struct ChatMeConversation: Codable, Identifiable, Hashable, Sendable {
         disappearingSeconds = disSec
         ephemeralMode = try c.decodeIfPresent(String.self, forKey: .ephemeralMode)
             ?? (disSec == 86400 ? "24h" : (disSec > 0 && decodedKind != "service_otp" ? "after_read" : "off"))
-        isReadOnly = try c.decodeIfPresent(Bool.self, forKey: .isReadOnly) ?? (decodedKind == "service_otp" || decodedKind == "service_delivery")
+        isReadOnly = try c.decodeIfPresent(Bool.self, forKey: .isReadOnly) ?? (decodedKind == "service_otp" || decodedKind == "service_delivery" || decodedKind == "service_newswire")
         let decodedPeer = try c.decodeIfPresent(ChatMeUser.self, forKey: .peer)
         isVerified = try c.decodeIfPresent(Bool.self, forKey: .isVerified) ?? (decodedPeer?.isVerified ?? false)
         serviceBrandDomain = try c.decodeIfPresent(String.self, forKey: .serviceBrandDomain) ?? ""
@@ -853,6 +879,7 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
     public var musicPayload: ChatMeMusicPayload?
     public var taskPayload: ChatMeTaskPayload?
     public var bookPayload: ChatMeBookPayload?
+    public var newswirePayload: ChatMeNewswireMessagePayload?
     public var receiptState: String
     public var reactions: [ChatMeReactionSummary]
     public var createdAtUtc: String
@@ -948,6 +975,11 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
         } else {
             bookPayload = nil
         }
+        if decodedKindLower == "newswire" {
+            newswirePayload = try? c.decodeIfPresent(ChatMeNewswireMessagePayload.self, forKey: .extraPayload)
+        } else {
+            newswirePayload = nil
+        }
         receiptState = try c.decodeIfPresent(String.self, forKey: .receiptState) ?? "delivered"
         reactions = try c.decodeIfPresent([ChatMeReactionSummary].self, forKey: .reactions) ?? []
         createdAtUtc = try c.decodeIfPresent(String.self, forKey: .createdAtUtc) ?? ""
@@ -1015,6 +1047,8 @@ public struct ChatMeMessage: Codable, Identifiable, Hashable, Sendable {
             try c.encode(taskPayload, forKey: .extraPayload)
         } else if let bookPayload {
             try c.encode(bookPayload, forKey: .extraPayload)
+        } else if let newswirePayload {
+            try c.encode(newswirePayload, forKey: .extraPayload)
         }
         try c.encode(receiptState, forKey: .receiptState)
         try c.encode(reactions, forKey: .reactions)

@@ -121,8 +121,17 @@ public final class ChatMeCallKitManager: NSObject {
     /// Configure AVAudioSession AVANT action.fulfill() sans appeler setActive(true), conformément aux exigences Apple CallKit.
     nonisolated public static func configureAudioSessionForCallKit(defaultToSpeaker: Bool) {
         let session = AVAudioSession.sharedInstance()
-        var options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .allowBluetoothA2DP]
-        if defaultToSpeaker {
+        // En mode .voiceChat full-duplex, utiliser exclusivement .allowBluetoothHFP (sans .allowBluetoothA2DP qui perturbe certains casques HFP)
+        var options: AVAudioSession.CategoryOptions = [.allowBluetoothHFP]
+        let hasHeadset = session.currentRoute.outputs.contains {
+            switch $0.portType {
+            case .bluetoothHFP, .bluetoothLE, .bluetoothA2DP, .headphones, .headsetMic, .carAudio, .usbAudio:
+                return true
+            default:
+                return false
+            }
+        }
+        if defaultToSpeaker && !hasHeadset {
             options.insert(.defaultToSpeaker)
         }
         try? session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
@@ -202,17 +211,10 @@ public final class ChatMeCallKitManager: NSObject {
             }
         }
 
-        if let existingUuid = uuidByCallId[callId] {
-            Self.routingBox.register(uuid: existingUuid, isVideo: isVideo)
-            let upd = CXCallUpdate()
-            upd.localizedCallerName = callerName
-            upd.hasVideo = isVideo
-            provider.reportCall(with: existingUuid, updated: upd)
-            completion()
-            return
-        }
-
-        let uuid = UUID()
+        // IMPORTANT Apple PushKit iOS 13-18 : tout callback VoIP DOIT invoquer provider.reportNewIncomingCall avant completion(),
+        // sinon callservicesd tue immédiatement le processus. Si le même callId avait déjà un UUID pré-enregistré via WebSocket,
+        // réutiliser cet UUID dans reportNewIncomingCall satisfait l'exigence système sans dupliquer l'appel.
+        let uuid = uuidByCallId[callId] ?? UUID()
         uuidByCallId[callId] = uuid
         callIdByUuid[uuid] = callId
         Self.routingBox.register(uuid: uuid, isVideo: isVideo)
@@ -232,13 +234,19 @@ public final class ChatMeCallKitManager: NSObject {
         provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
             completion()
             Task { @MainActor in
-                if error != nil {
-                    self?.callKitRingingCallIds.remove(callId)
-                    self?.uuidByCallId.removeValue(forKey: callId)
-                    self?.callIdByUuid.removeValue(forKey: uuid)
-                    Self.routingBox.unregister(uuid: uuid)
-                    if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
-                        ChatMeCallTonePlayer.shared.playIncomingRingtone()
+                if let nsErr = error as NSError? {
+                    // Si l'UUID existait déjà dans CallKit (code 3 = callUUIDAlreadyExists), ne pas annuler l'appel actif !
+                    let alreadyExists = (nsErr.domain == CXErrorDomainIncomingCall && nsErr.code == CXErrorCodeIncomingCallError.callUUIDAlreadyExists.rawValue)
+                    if !alreadyExists {
+                        self?.callKitRingingCallIds.remove(callId)
+                        self?.uuidByCallId.removeValue(forKey: callId)
+                        self?.callIdByUuid.removeValue(forKey: uuid)
+                        Self.routingBox.unregister(uuid: uuid)
+                        if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
+                            ChatMeCallTonePlayer.shared.playIncomingRingtone()
+                        }
+                    } else {
+                        self?.startRingingStateWatcher(callId: callId)
                     }
                 } else {
                     self?.startRingingStateWatcher(callId: callId)
@@ -277,13 +285,19 @@ public final class ChatMeCallKitManager: NSObject {
         callKitRingingCallIds.insert(callId)
         provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
             Task { @MainActor in
-                if error != nil {
-                    self?.callKitRingingCallIds.remove(callId)
-                    self?.uuidByCallId.removeValue(forKey: callId)
-                    self?.callIdByUuid.removeValue(forKey: uuid)
-                    Self.routingBox.unregister(uuid: uuid)
-                    if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
-                        ChatMeCallTonePlayer.shared.playIncomingRingtone()
+                if let nsErr = error as NSError? {
+                    // Si l'UUID existait déjà dans CallKit (code 3 = callUUIDAlreadyExists), ne pas annuler l'appel actif !
+                    let alreadyExists = (nsErr.domain == CXErrorDomainIncomingCall && nsErr.code == CXErrorCodeIncomingCallError.callUUIDAlreadyExists.rawValue)
+                    if !alreadyExists {
+                        self?.callKitRingingCallIds.remove(callId)
+                        self?.uuidByCallId.removeValue(forKey: callId)
+                        self?.callIdByUuid.removeValue(forKey: uuid)
+                        Self.routingBox.unregister(uuid: uuid)
+                        if ChatMeViewModel.shared.activeCall?.id == callId && ChatMeViewModel.shared.activeCall?.status == "ringing" {
+                            ChatMeCallTonePlayer.shared.playIncomingRingtone()
+                        }
+                    } else {
+                        self?.startRingingStateWatcher(callId: callId)
                     }
                 } else {
                     self?.startRingingStateWatcher(callId: callId)
@@ -381,6 +395,13 @@ public final class ChatMeCallKitManager: NSObject {
     public func updateCachedCallRecord(_ call: ChatMeCallRecord) {
         guard !call.id.isEmpty else { return }
         callRecordsByCallId[call.id] = call
+    }
+
+    /// Synchronise le bouton Muet de l'application vers l'interface système CallKit / Dynamic Island.
+    public func setMutedFromApp(callId: String, muted: Bool) {
+        guard let uuid = uuidByCallId[callId] else { return }
+        let muteAction = CXSetMutedCallAction(call: uuid, muted: muted)
+        callController.request(CXTransaction(action: muteAction)) { _ in }
     }
 
     /// Termine ou annule un appel côté CallKit (arrête immédiatement la sonnerie système).

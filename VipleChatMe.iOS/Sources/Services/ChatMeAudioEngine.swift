@@ -440,6 +440,14 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
     }
 
     private func deactivateAudioSessionSafely() {
+        // Ne JAMAIS désactiver AVAudioSession lorsqu'un appel CallKit, un appel Visio ou un salon vocal communautaire est actif !
+        if ChatMeCallKitManager.hasActiveManagedCall
+            || ChatMeVisioCallEngine.shared.isAudioSessionNeededByVisio
+            || ChatMeViewModel.shared.activeCall != nil
+            || ChatMeViewModel.shared.activeGroupCall != nil
+            || ChatMeViewModel.shared.activeCommunityVoiceChannel != nil {
+            return
+        }
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 }

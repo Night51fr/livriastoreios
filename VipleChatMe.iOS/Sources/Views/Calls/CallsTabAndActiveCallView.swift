@@ -393,6 +393,8 @@ public struct ActiveCallFullScreenView: View {
                             label: "Muet"
                         ) {
                             let nextMuted = !visioEngine.isMuted
+                            vm.callKitMutedState = nextMuted
+                            ChatMeCallKitManager.shared.setMutedFromApp(callId: currentCall.id, muted: nextMuted)
                             visioEngine.updateMediaState(
                                 muted: nextMuted,
                                 videoEnabled: currentCall.isVideo && visioEngine.isCameraEnabled,

@@ -135,8 +135,9 @@ public struct UserProfileDetailView: View {
                     if isMe { profile = vm.me }
                 }
             case .gamerHub:
-                CenelisGamerHubWizardAndEditorSheet()
+                ChatMeGamerCustomizationStudioView()
                     .environmentObject(vm)
+                    .environmentObject(ChatMeAppThemeManager.shared)
                     .onDisappear {
                         if isMe { profile = vm.me }
                     }
@@ -576,7 +577,7 @@ public struct UserProfileDetailView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("Cenelis Games Hub", systemImage: "gamecontroller.fill")
+                Label("Profil Gamer · Cenelis Games", systemImage: "gamecontroller.fill")
                     .font(.system(size: 16, weight: .black, design: .rounded))
                     .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
                 Spacer()
@@ -592,78 +593,43 @@ public struct UserProfileDetailView: View {
                     Button {
                         activeProfileSheet = .gamerHub
                     } label: {
-                        Label("Personnaliser", systemImage: "pencil")
+                        Label("Studio Gamer", systemImage: "sparkles")
                             .font(.system(size: 12, weight: .bold, design: .rounded))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(ChatMePalette.aquaMint.opacity(0.16)))
-                            .foregroundStyle(ChatMePalette.aquaMint)
+                            .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.16)))
+                            .foregroundStyle(ChatMePalette.electricBlue)
                     }
                     .buttonStyle(.plain)
                 }
             }
 
-            HStack(spacing: 13) {
-                ChatMeAvatarView(
-                    name: gaming.displayName.isEmpty ? profile.displayName : gaming.displayName,
-                    avatarUrl: hubAvatarToDisplay,
-                    colorHex: gaming.bannerColor,
-                    size: 54,
-                    isOnline: gaming.isOnlineInGame
-                )
+            AnimatedHolographicGamerCardView(
+                avatarUrl: hubAvatarToDisplay,
+                displayName: gaming.displayName.isEmpty ? profile.displayName : gaming.displayName,
+                gamerHandle: gaming.gamerHandle,
+                titleBadge: gaming.gamerTitleBadge,
+                motto: gaming.gamerMotto,
+                playstyle: gaming.playstyleTag,
+                statusText: gaming.statusText,
+                auraId: gaming.auraTheme,
+                cardStyle: gaming.cardStyle,
+                level: gaming.level,
+                xp: gaming.xp,
+                platforms: gaming.platforms,
+                favoriteGames: gaming.favoriteGamesDetailed
+            )
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(gaming.displayName.isEmpty ? profile.displayName : gaming.displayName)
-                            .font(.system(size: 16, weight: .bold))
-                        if !gaming.playstyleTag.isEmpty {
-                            Text(gaming.playstyleTag)
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color(chatMeHex: gaming.bannerColor).opacity(0.18)))
-                                .foregroundStyle(Color(chatMeHex: gaming.bannerColor))
-                        }
-                    }
-                    Text("@\(gaming.gamerHandle) · Niveau \(gaming.level) (\(gaming.xp) XP)")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(ChatMePalette.aquaMint)
-                    if !gaming.statusText.isEmpty {
-                        Text(gaming.statusText)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
+            if !gaming.setupSpecs.isEmpty {
+                Label("Setup : \(gaming.setupSpecs)", systemImage: "desktopcomputer")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
             }
 
-            if !gaming.gamerMotto.isEmpty {
-                Text("« \(gaming.gamerMotto) »")
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                    .italic()
-                    .foregroundStyle(.secondary)
-            }
-
-            if !gaming.platforms.isEmpty || !gaming.favoriteGames.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(gaming.platforms, id: \.self) { plat in
-                            Text("🎮 \(plat)")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(ChatMePalette.electricBlue.opacity(0.14)))
-                                .foregroundStyle(ChatMePalette.electricBlue)
-                        }
-                        ForEach(gaming.favoriteGames, id: \.self) { game in
-                            Text(game)
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(ChatMePalette.subtleFill(for: colorScheme)))
-                        }
-                    }
-                }
+            if !gaming.bio.isEmpty {
+                Text(gaming.bio)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
             }
 
             if gaming.ownsLisLife || !gaming.dlcs.isEmpty {

@@ -595,6 +595,7 @@ private struct ChatThreadPrincipalTitleButton: View {
         guard let conv = conversation else { return "" }
         if conv.isOtpService { return "Codes OTP (.mrte) · Lecture seule" }
         if conv.isDeliveryService { return "Suivi Viple Delivery · Lecture seule" }
+        if conv.isNewswireService { return "Actualités officielles Cenelis · Lecture seule" }
         if conv.isReadOnly { return "Service vérifié · Lecture seule" }
         if let t = conv.typingUsers.first {
             return t.kind == "voice" ? "Enregistre un vocal…" : "En train d'écrire…"
@@ -1710,17 +1711,19 @@ private struct ChatThreadReadOnlyServiceBarView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: conversation?.isDeliveryService == true ? "shippingbox.fill" : "lock.shield.fill")
+            Image(systemName: conversation?.isDeliveryService == true ? "shippingbox.fill" : (conversation?.isNewswireService == true ? "newspaper.fill" : "lock.shield.fill"))
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(conversation?.isDeliveryService == true ? ChatMePalette.starAmber : ChatMePalette.aquaMint)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Conversation de service en lecture seule")
+                Text(conversation?.isNewswireService == true ? "Canal officiel Cenelis Newswire" : "Conversation de service en lecture seule")
                     .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     .foregroundStyle(ChatMePalette.primaryText(for: colorScheme))
                 Text(conversation?.isOtpService == true
                      ? "Les codes OTP reçus s'effacent automatiquement après 10 minutes."
-                     : "Vous êtes prévenu automatiquement dès que votre colis bouge.")
+                     : (conversation?.isNewswireService == true
+                        ? "Toutes les actualités et lettres reçues par mail sont réunies ici."
+                        : "Vous êtes prévenu automatiquement dès que votre colis bouge."))
                     .font(.system(size: 11))
                     .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
                     .lineLimit(1)
@@ -1745,6 +1748,18 @@ private struct ChatThreadReadOnlyServiceBarView: View {
                     coord.activeSheet = .followParcel
                 } label: {
                     Label("Suivre", systemImage: "plus")
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(ChatMePalette.electricBlue))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            } else if conversation?.isNewswireService == true {
+                Button {
+                    Task { _ = await ChatMeViewModel.shared.openCenelisNewswireServiceConversation() }
+                } label: {
+                    Label("Actualiser", systemImage: "arrow.clockwise")
                         .font(.system(size: 11.5, weight: .bold, design: .rounded))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 7)

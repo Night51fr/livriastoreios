@@ -48,6 +48,7 @@ private struct ChatMeInAppPinSafariView: UIViewControllerRepresentable {
 
 public struct ChatMeMainTabView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
+    @EnvironmentObject private var themeManager: ChatMeAppThemeManager
 
     public init() {}
 
@@ -122,14 +123,14 @@ public struct ChatMeMainTabView: View {
                     .badge(vm.incomingRequests.count)
                     .tag(ChatMeViewModel.MainTab.contacts)
 
-                ChatMeSettingsView()
+                ChatMeMenuHubView()
                     .tabItem {
-                        Label("Réglages", systemImage: "gearshape.fill")
+                        Label("Menu", systemImage: "square.grid.2x2.fill")
                     }
                     .badge(vm.missedCallsCount)
                     .tag(ChatMeViewModel.MainTab.settings)
             }
-            .tint(ChatMePalette.electricBlue)
+            .tint(themeManager.activeTheme.accentColor)
         }
         .sheet(isPresented: $vm.showingFirstLaunchOtpPrompt) {
             FirstLaunchOtpRoutingPromptSheet()

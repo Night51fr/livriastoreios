@@ -84,6 +84,7 @@ public struct VipleChatMeApp: App {
     @StateObject private var vm = ChatMeViewModel.shared
     @StateObject private var audio = ChatMeAudioEngine.shared
     @StateObject private var notifManager = ChatMeNotificationManager.shared
+    @StateObject private var themeManager = ChatMeAppThemeManager.shared
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -95,6 +96,9 @@ public struct VipleChatMeApp: App {
                 .environmentObject(vm)
                 .environmentObject(audio)
                 .environmentObject(notifManager)
+                .environmentObject(themeManager)
+                .preferredColorScheme(themeManager.preferredColorScheme)
+                .tint(ChatMePalette.electricBlue)
                 .fullScreenCover(isPresented: Binding(
                     get: { vm.activeCall != nil && !vm.isActiveCallMinimizedPiP },
                     set: { _ in }
@@ -129,7 +133,10 @@ public struct VipleChatMeApp: App {
                     case .inactive:
                         break
                     case .background:
-                        if vm.activeCall == nil {
+                        if vm.activeCall == nil
+                            && vm.activeGroupCall == nil
+                            && vm.activeCommunityVoiceChannel == nil
+                            && !ChatMeVisioCallEngine.shared.isAudioSessionNeededByVisio {
                             ChatMeAPIClient.shared.disconnectWebSocket(abruptForBackground: true)
                             ChatMeAudioEngine.shared.suspendForBackground()
                         }

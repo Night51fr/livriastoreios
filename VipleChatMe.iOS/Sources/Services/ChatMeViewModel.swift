@@ -886,23 +886,30 @@ public final class ChatMeViewModel: ObservableObject {
 
         case "call.incoming":
             guard let incoming = try? decoder.decode(ChatMeCallRecord.self, from: frame.rawDataJSON) else { return }
-            let isCaller = incoming.caller?.id == me.id
-            if self.activeCall?.id == incoming.id {
-                if self.activeCall?.status == "connected" {
-                    return
-                }
-                if isCaller {
-                    return
-                }
+            let isCaller = (me.id > 0 && incoming.caller?.id == me.id) || incoming.isOutgoing
+            if isCaller {
+                return
+            }
+            if self.activeCall?.id == incoming.id && self.activeCall?.status == "connected" {
+                return
             }
             var enriched = incoming
-            enriched.isOutgoing = isCaller
-            enriched.peer = isCaller ? incoming.callee : incoming.caller
+            enriched.isOutgoing = false
+            enriched.peer = incoming.caller ?? incoming.peer
             self.activeCall = enriched
+            ChatMeCallKitManager.shared.updateCachedCallRecord(enriched)
             self.callKitMutedState = false
             ChatMeHaptics.medium()
-            if !isCaller && enriched.status == "ringing" {
-                ChatMeCallKitManager.shared.reportIncomingCall(enriched)
+            if enriched.status == "ringing" {
+                // Laisse une fenêtre de 350 ms à PushKit VoIP pour enregistrer l'appel en premier si un push arrive simultanément
+                let cid = enriched.id
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    guard self.activeCall?.id == cid, self.activeCall?.status == "ringing" else { return }
+                    if !ChatMeCallKitManager.shared.hasCallKitCall(for: cid) {
+                        ChatMeCallKitManager.shared.reportIncomingCall(enriched)
+                    }
+                }
             }
             startCallStateSyncLoop(for: enriched.id)
 
@@ -2401,20 +2408,27 @@ public final class ChatMeViewModel: ObservableObject {
             #endif
 
             if self.activeCall?.id == callId, self.activeCall?.visioRoomCode.isEmpty == true {
-                if let res: ChatMeStartCallResponse = try? await self.api.getJSON("/calls/active", queryItems: [
-                    URLQueryItem(name: "callId", value: callId)
-                ]), res.ok, var srvCall = res.call {
-                    srvCall.status = "connected"
-                    if srvCall.peer == nil { srvCall.peer = srvCall.caller }
-                    self.activeCall = srvCall
-                    ChatMeCallKitManager.shared.updateCachedCallRecord(srvCall)
-                    ChatMeVisioCallEngine.shared.connectIfNeeded(
-                        for: srvCall,
-                        muted: self.callKitMutedState,
-                        speakerOn: srvCall.isVideo,
-                        videoEnabled: srvCall.isVideo,
-                        frontCamera: true
-                    )
+                for retryWait in [0 as UInt64, 350_000_000, 750_000_000, 1_300_000_000] {
+                    if retryWait > 0 {
+                        try? await Task.sleep(nanoseconds: retryWait)
+                    }
+                    guard self.activeCall?.id == callId, self.activeCall?.visioRoomCode.isEmpty == true else { break }
+                    if let res: ChatMeStartCallResponse = try? await self.api.getJSON("/calls/active", queryItems: [
+                        URLQueryItem(name: "callId", value: callId)
+                    ]), res.ok, var srvCall = res.call, !srvCall.visioRoomCode.isEmpty {
+                        srvCall.status = "connected"
+                        if srvCall.peer == nil { srvCall.peer = srvCall.caller }
+                        self.activeCall = srvCall
+                        ChatMeCallKitManager.shared.updateCachedCallRecord(srvCall)
+                        ChatMeVisioCallEngine.shared.connectIfNeeded(
+                            for: srvCall,
+                            muted: self.callKitMutedState,
+                            speakerOn: srvCall.isVideo,
+                            videoEnabled: srvCall.isVideo,
+                            frontCamera: true
+                        )
+                        break
+                    }
                 }
             }
 

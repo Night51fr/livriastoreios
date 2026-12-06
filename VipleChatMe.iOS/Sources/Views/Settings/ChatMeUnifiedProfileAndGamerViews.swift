@@ -209,8 +209,9 @@ public struct ChatMeUnifiedProfileCustomizerView: View {
                 }
                 .environmentObject(vm)
             case .gamerWizardOrEditor:
-                CenelisGamerHubWizardAndEditorSheet()
+                ChatMeGamerCustomizationStudioView()
                     .environmentObject(vm)
+                    .environmentObject(ChatMeAppThemeManager.shared)
             #if canImport(UIKit)
             case .cropBanner(_, let image):
                 ChatMeNativeImageCropperSheet(
@@ -862,14 +863,24 @@ private struct ProfileGamerHubSummaryTabCard: View {
     var body: some View {
         if let g = gamer, g.hasProfile {
             VStack(spacing: 14) {
-                CenelisGamerLivePreviewCard(
-                    profile: g,
-                    fallbackAvatarUrl: fallbackAvatarUrl,
-                    fallbackName: fallbackName
+                AnimatedHolographicGamerCardView(
+                    avatarUrl: g.avatarUrl.isEmpty ? fallbackAvatarUrl : g.avatarUrl,
+                    displayName: g.displayName.isEmpty ? fallbackName : g.displayName,
+                    gamerHandle: g.gamerHandle,
+                    titleBadge: g.gamerTitleBadge,
+                    motto: g.gamerMotto,
+                    playstyle: g.playstyleTag,
+                    statusText: g.statusText,
+                    auraId: g.auraTheme,
+                    cardStyle: g.cardStyle,
+                    level: g.level,
+                    xp: g.xp,
+                    platforms: g.platforms,
+                    favoriteGames: g.favoriteGamesDetailed
                 )
 
                 Button(action: onOpenWizardOrEditor) {
-                    Label("Personnaliser mon profil Cenelis Games Hub", systemImage: "slider.horizontal.3")
+                    Label("Ouvrir l'Assistant de Personnalisation Gamer", systemImage: "sparkles")
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)

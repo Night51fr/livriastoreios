@@ -906,7 +906,7 @@ private struct MessagePayloadRouterView: View {
             MessageVisualAndFilePayloadView(message: message, actions: actions)
         } else if message.kind == "voice" || message.kind == "poll" || message.kind == "location" || message.kind == "contact" {
             MessageRichInteractivePayloadView(message: message, isMine: isMine, theme: theme, actions: actions)
-        } else if message.kind == "otp" || message.kind == "delivery" || message.kind == "event" || message.kind == "game" || message.kind == "music" || message.kind == "task" || message.kind == "book" {
+        } else if message.kind == "otp" || message.kind == "delivery" || message.kind == "newswire" || message.kind == "event" || message.kind == "game" || message.kind == "music" || message.kind == "task" || message.kind == "book" {
             MessageMegaAndServicePayloadView(
                 message: message,
                 myUserId: myUserId,
@@ -1101,7 +1101,7 @@ private struct MessageMegaAndServicePayloadView: View {
     let actions: MessageBubbleActionDispatcher
 
     var body: some View {
-        if message.kind == "otp" || message.kind == "delivery" {
+        if message.kind == "otp" || message.kind == "delivery" || message.kind == "newswire" {
             MessageOtpOrDeliveryCardView(
                 message: message,
                 fontSize: fontSize,
@@ -1281,6 +1281,12 @@ private struct MessageOtpOrDeliveryCardView: View {
                 }
             }
             .frame(minWidth: 235, alignment: .leading)
+        } else if message.kind == "newswire" {
+            MessageNewswireEditorialCardView(
+                message: message,
+                fontSize: fontSize,
+                onOpenUrl: onOpenDeliveryUrl
+            )
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
@@ -1313,6 +1319,92 @@ private struct MessageOtpOrDeliveryCardView: View {
             }
             .frame(minWidth: 230, alignment: .leading)
         }
+    }
+}
+
+private struct MessageNewswireEditorialCardView: View {
+    let message: ChatMeMessage
+    let fontSize: CGFloat
+    let onOpenUrl: (String) -> Void
+
+    var body: some View {
+        let payload = message.newswirePayload
+        let category = payload?.category.isEmpty == false ? payload!.category : (message.locationLabel.isEmpty ? "Cenelis Newswire" : message.locationLabel)
+        let title = payload?.title.isEmpty == false ? payload!.title : message.body.components(separatedBy: "\n").first ?? "Actualité Cenelis"
+        let subtitle = payload?.subtitle ?? ""
+        let summary = payload?.summary.isEmpty == false ? payload!.summary : message.body
+        let cover = payload?.coverImageUrl.isEmpty == false ? payload!.coverImageUrl : message.mediaUrl
+        let targetUrl = payload?.url.isEmpty == false ? payload!.url : message.addressText
+        let cta = payload?.ctaLabel.isEmpty == false ? payload!.ctaLabel : "Lire l'actualité complète"
+
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Image(systemName: payload?.isMailEdition == true ? "envelope.badge.shield.half.filled.fill" : "newspaper.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(ChatMePalette.aquaMint)
+                Text(category.uppercased())
+                    .font(.system(size: 10.5, weight: .black, design: .rounded))
+                    .foregroundStyle(ChatMePalette.aquaMint)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let mins = payload?.readMinutes, mins > 0 {
+                    Text("\(mins) min")
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .opacity(0.75)
+                }
+            }
+
+            if !cover.isEmpty, !cover.hasSuffix("favicon.png"), let imgUrl = URL(string: cover) {
+                AsyncImage(url: imgUrl) { phase in
+                    if case .success(let img) = phase {
+                        img.resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 142)
+                            .clipped()
+                    } else {
+                        Color.primary.opacity(0.06).frame(height: 90)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            Text(title)
+                .font(.system(size: fontSize + 0.5, weight: .heavy, design: .rounded))
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: max(13, fontSize - 1.5), weight: .semibold))
+                    .opacity(0.88)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text(summary)
+                .font(.system(size: max(13.5, fontSize - 1)))
+                .opacity(0.92)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !targetUrl.isEmpty && targetUrl.hasPrefix("http") {
+                Button {
+                    onOpenUrl(targetUrl)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(cta)
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        Image(systemName: "arrow.up.right.circle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(ChatMePalette.electricBlue))
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+            }
+        }
+        .frame(minWidth: 245, maxWidth: 310, alignment: .leading)
     }
 }
 
