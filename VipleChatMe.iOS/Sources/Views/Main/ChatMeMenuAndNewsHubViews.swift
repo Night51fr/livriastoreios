@@ -210,15 +210,15 @@ private struct MenuFullScreenDestinationRouter: View {
             }
         case .memoriesWrapped:
             ChatMeFullScreenContainer(title: "Souvenirs & Wrapped", onBack: onClose) {
-                ChatMeMemoriesAndWrappedView()
+                ChatMeMemoriesAndWrappedSheet()
             }
         case .flameStreaks:
             ChatMeFullScreenContainer(title: "Flammes Streaks", onBack: onClose) {
-                ChatMeStreaksDashboardView()
+                ChatMeFriendshipPlanetSheet()
             }
         case .creatorStats:
             ChatMeFullScreenContainer(title: "Statistiques", onBack: onClose) {
-                ChatMeCreatorAnalyticsView()
+                ChatMeCreatorAnalyticsSheet()
             }
         }
     }
@@ -237,14 +237,7 @@ private struct MenuProfileAndGamerBannerCard: View {
         VStack(spacing: 12) {
             Button(action: onOpenProfile) {
                 HStack(spacing: 13) {
-                    ChatMeFramedAvatarView(
-                        name: vm.me.displayName,
-                        avatarUrl: vm.me.avatarUrl,
-                        colorHex: vm.me.avatarColor,
-                        frameId: vm.me.avatarFrame,
-                        size: 56,
-                        isOnline: true
-                    )
+                    ChatMeFramedAvatarView(user: vm.me, size: 56)
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
@@ -1288,7 +1281,7 @@ private struct ExternalNewsArticleRowCard: View {
                         .font(.system(size: 12))
                         .foregroundStyle(ChatMePalette.electricBlue)
                 }
-                Text("· \(ChatMeDateFormatter.shortRelative(from: article.publishedAtUtc))")
+                Text("· \(ChatMeDateFormatter.shortRelativeTime(from: article.publishedAtUtc))")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
 
@@ -1553,7 +1546,7 @@ private struct ExternalNewsArticleReaderFullScreenView: View {
                                 Text(article.sourceName)
                                     .font(.system(size: 14, weight: .black, design: .rounded))
                                     .foregroundStyle(Color(chatMeHex: article.sourceAccentHex))
-                                Text("\(article.category) · \(ChatMeDateFormatter.shortRelative(from: article.publishedAtUtc)) · \(article.readMinutes) min")
+                                Text("\(article.category) · \(ChatMeDateFormatter.shortRelativeTime(from: article.publishedAtUtc)) · \(article.readMinutes) min")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(ChatMePalette.secondaryText(for: colorScheme))
                             }

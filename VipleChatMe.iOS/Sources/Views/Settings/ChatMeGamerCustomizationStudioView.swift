@@ -253,7 +253,7 @@ public struct ChatMeGamerCustomizationStudioView: View {
         Task { @MainActor in
             let res = await vm.checkGamerHandleAvailability(clean)
             handleAvailable = res.available
-            handleCheckStatus = res.available ? "@\(res.handle) est disponible ✓" : (res.error ?? "Pseudo déjà pris")
+            handleCheckStatus = res.available ? "@\(res.cleanHandle) est disponible ✓" : (res.error ?? "Pseudo déjà pris")
         }
     }
 

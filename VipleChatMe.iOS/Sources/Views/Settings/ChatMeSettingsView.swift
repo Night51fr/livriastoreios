@@ -1553,7 +1553,7 @@ public struct ChatMeCreditsView: View {
 
 // MARK: - Messages Importants & Appareils Connectés
 
-private struct StarredMessagesListView: View {
+public struct StarredMessagesListView: View {
     @EnvironmentObject private var vm: ChatMeViewModel
 
     var body: some View {

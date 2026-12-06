@@ -444,7 +444,6 @@ public final class ChatMeAudioEngine: NSObject, ObservableObject {
         if ChatMeCallKitManager.hasActiveManagedCall
             || ChatMeVisioCallEngine.shared.isAudioSessionNeededByVisio
             || ChatMeViewModel.shared.activeCall != nil
-            || ChatMeViewModel.shared.activeGroupCall != nil
             || ChatMeViewModel.shared.activeCommunityVoiceChannel != nil {
             return
         }

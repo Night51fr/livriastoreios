@@ -134,7 +134,6 @@ public struct VipleChatMeApp: App {
                         break
                     case .background:
                         if vm.activeCall == nil
-                            && vm.activeGroupCall == nil
                             && vm.activeCommunityVoiceChannel == nil
                             && !ChatMeVisioCallEngine.shared.isAudioSessionNeededByVisio {
                             ChatMeAPIClient.shared.disconnectWebSocket(abruptForBackground: true)
